@@ -1,5 +1,5 @@
-# The VSH's vshcommon library, whose option menu, dialog and button hints the save menu uses; the
-# NIDs are the system's.
+# The VSH's vshcommon library, whose option menu, dialogs, button hints and size texts the plugin
+# modules use; the NIDs are the system's.
 library: vshcommon
 module: vshcommon
 archive_name: vshcommon
@@ -7,7 +7,7 @@ version: 1
 exports:
   - name: OptionMenu_Open
     nid: '0xcdf4c62a'
-    signature: 'int OptionMenu_Open(int view, const char *page, const char *const *planes, int style, int deferred_show, int layout_metric, int label_type, int plane_count, void *layout);'
+    signature: 'int OptionMenu_Open(int view, const char *page, const char *const *planes, int style, int sized_levels, int layout_metric, int label_type, int plane_count, void *layout);'
   - name: OptionMenu_Close
     nid: '0xc499e073'
     signature: 'int OptionMenu_Close(int view, const char *page, void *unused);'
@@ -19,7 +19,7 @@ exports:
     signature: 'void *OptionMenu_GetMenuList(int level, int list_type);'
   - name: OptionMenu_OpenChild
     nid: '0x4a6e257d'
-    signature: 'int OptionMenu_OpenChild(int view, const char *plane, int style, int deferred_show, int label_type, void *layout, int a6, int a7);'
+    signature: 'int OptionMenu_OpenChild(int view, const char *plane, int style, int layout_flag, int label_type, void *layout, int a6, int a7);'
   - name: OptionMenu_CloseChild
     nid: '0xa6525ae6'
     signature: 'int OptionMenu_CloseChild(int view);'
@@ -35,3 +35,39 @@ exports:
   - name: ShowButtonNavigation_Back
     nid: '0x9bd8429e'
     signature: 'int ShowButtonNavigation_Back(int show);'
+  - name: ShowButtonNavigation_Enter
+    nid: '0x2438f1a4'
+    signature: 'int ShowButtonNavigation_Enter(int show);'
+  - name: SetButtonNavigationString_Enter
+    nid: '0x79a562d5'
+    signature: 'void SetButtonNavigationString_Enter(vsh_wstring *returned, const unsigned short *text);'
+  - name: SetButtonNavigationString_Back
+    nid: '0x75dc9c2d'
+    signature: 'void SetButtonNavigationString_Back(vsh_wstring *returned, const unsigned short *text);'
+  - name: GetString_Enter
+    nid: '0x26f18edf'
+    signature: 'const unsigned short *GetString_Enter(void);'
+  - name: GetString_Back
+    nid: '0xf995e53f'
+    signature: 'const unsigned short *GetString_Back(void);'
+  - name: FormatFileSizeString_KB
+    nid: '0x79a546a1'
+    signature: 'void FormatFileSizeString_KB(unsigned short *text, int units, unsigned int kilobytes);'
+  - name: MessageDialog_OpenAt
+    nid: '0x459c02b6'
+    signature: 'void *MessageDialog_OpenAt(void *parent, const void *text, int type, void *on_answer, int icon, int buttons, void *data, float offset, long a9, long a10);'
+  - name: MessageDialog_SetBgAlpha
+    nid: '0x425277fa'
+    signature: 'void MessageDialog_SetBgAlpha(void *dialog, float alpha);'
+  - name: ScrollText_ctor
+    nid: '0xca3cbf5d'
+    signature: 'void ScrollText_ctor(void *scroll, void *parent, void *text, int zero);'
+  - name: ScrollText_dtor
+    nid: '0x52692705'
+    signature: 'void ScrollText_dtor(void *scroll);'
+  - name: ScrollText_Start
+    nid: '0x31573f9a'
+    signature: 'void ScrollText_Start(void *scroll);'
+  - name: ScrollText_Stop
+    nid: '0x3f8c6aed'
+    signature: 'void ScrollText_Stop(void *scroll);'

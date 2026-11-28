@@ -12,16 +12,15 @@
 #include "view_choice.h"
 #include "vshcommon.h"
 #include "vtable.h"
+#include "widget_look.h"
 
 // The option menu's levels (plane_menu0..2), OptionMenu_Open's arguments again, the row cbPush
-// pushed (the list's +0x510), and PhMenuList's SetFocus (vtable +0x130) with no event and mode 2.
+// pushed (the list's +0x510).
 #define MENU_LEVELS 3
 #define OPEN_STYLE 0x4b4
-#define OPEN_SHOW_AT_ONCE 0
+#define OPEN_LAYOUT_FLAG 0
 #define OPEN_LABEL_TYPE 0x100
 #define LIST_SELECTED_ROW 0x510
-#define LIST_SET_FOCUS_SLOT 0x130
-#define LIST_FOCUS_MODE 2
 
 uint32_t submenu_level(void)
 {
@@ -37,7 +36,7 @@ uint32_t submenu_selected_row(const void *list)
 uint32_t submenu_parent_row(void)
 {
     const void *list = OptionMenu_GetMenuList(0, SUBMENU_UPPER_LIST);
-    return list != NULL ? submenu_selected_row(list) : MENU_SECTIONS;
+    return list != NULL ? submenu_selected_row(list) : SUBMENU_NO_ROW;
 }
 
 int submenu_list_place(const void *list, uint32_t *level, int *upper)
@@ -67,8 +66,7 @@ void submenu_focus(uint32_t level, int list_type, int row)
     {
         PhMenuList_SetSelected(list, row);
     }
-    typedef void (*set_focus)(void *widget, void *event, unsigned int mode);
-    ((set_focus)virtual_function(list, LIST_SET_FOCUS_SLOT))(list, NULL, LIST_FOCUS_MODE);
+    widget_set_focus(list);
 }
 
 void submenu_open(int view, enum menu_section section, const menu_head *head)
@@ -81,7 +79,7 @@ void submenu_open(int view, enum menu_section section, const menu_head *head)
     {
         return;
     }
-    const int result = OptionMenu_OpenChild(view, kPlanes[level], OPEN_STYLE, OPEN_SHOW_AT_ONCE,
+    const int result = OptionMenu_OpenChild(view, kPlanes[level], OPEN_STYLE, OPEN_LAYOUT_FLAG,
                                             OPEN_LABEL_TYPE, NULL, -1, -1);
     owns_log_value("submenu opened", (uint32_t)result);
     if (result != 0)

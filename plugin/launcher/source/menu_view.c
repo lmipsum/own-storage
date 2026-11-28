@@ -7,8 +7,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "focused_row.h"
 #include "list_switch.h"
+#include "menu_interface.h"
 #include "menu_release.h"
+#include "menu_target.h"
 #include "option_menu.h"
 #include "owns_log.h"
 #include "owns_paths.h"
@@ -88,11 +91,46 @@ static void vsh_string_free(vsh_string *string)
     string->size = 0;
 }
 
-/** paf's handler once the view is up, in paf's job: opens the menu, else gives it up again. */
+/**
+ * Opens what the target's row opens: the selection of the user's saves for the row that copies
+ * them to the cloud, through the view's own interface; the options menu for the others.
+ * @return 0 when it did not open
+ */
+static int open_for_target(int view)
+{
+    menu_head head;
+    if (!menu_target_peek(&head) || head.kind != ROW_RECORD_UPLOAD)
+    {
+        return option_menu_open(view);
+    }
+    const void *const *entries = (const void *const *)plugin_GetInterface(view, MENU_INTERFACE_ID);
+    const menu_interface_open open =
+        entries != NULL ? (menu_interface_open)entries[MENU_INTERFACE_OPEN_UPLOAD] : NULL;
+    if (open == NULL)
+    {
+        owns_log("no upload in the menu view");
+        return 0;
+    }
+    // As before the options menu, so that the view's last page can give the input back so.
+    xmb_state_save();
+    return open(view);
+}
+
+/**
+ * paf's handler once the view is up, in paf's job, where explore_plugin moves its lists too: opens
+ * the menu, else gives it up again. explore_plugin opens its own menu at once; this view loads
+ * meanwhile, and the XMB may move on, as when Triangle came while a folder opened. So the menu
+ * opens only while the XMB is still on the target's row, where Triangle or X found it.
+ */
 static void on_view_loaded(void *view)
 {
     owns_log_value("menu view loaded", (uint32_t)(uintptr_t)view);
-    if (view == NULL || !option_menu_open((int)(uintptr_t)view))
+    const int moved_on = view != NULL && !focused_row_is_target();
+    if (moved_on)
+    {
+        owns_log("XMB moved on: menu not opened");
+    }
+    if (view == NULL || moved_on || !open_for_target((int)(uintptr_t)view))
     {
         xmb_state_restore();
         cellFsUnlink(OWNS_MENU_TARGET);
@@ -109,6 +147,22 @@ static void on_view_unloaded(const char *name)
 int menu_view_loaded(void)
 {
     return View_Find(OWNS_MENU_VIEW) != 0;
+}
+
+int menu_view_page_open(void)
+{
+    static const char *const kPages[] = {OWNS_INFO_PAGE,  OWNS_DELETE_PAGE,   OWNS_LIST_PAGE,
+                                         OWNS_FRAME_PAGE, OWNS_CONFLICT_PAGE, OWNS_DIALOG_PAGE};
+    const int view = View_Find(OWNS_MENU_VIEW);
+    for (size_t i = 0; view != 0 && i < sizeof kPages / sizeof kPages[0]; ++i)
+    {
+        // A page's root is there from its open to its close.
+        if (View_PageRoot(view, kPages[i]) != NULL)
+        {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 int menu_view_load(void)

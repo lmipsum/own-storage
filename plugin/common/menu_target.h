@@ -8,6 +8,7 @@
 #define OWNS_MENU_TARGET_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include "row_record.h"
 #include "xmb_view.h"
@@ -29,8 +30,13 @@ typedef struct
     enum menu_place place;
     /** The view the list shows; XMB_VIEW_UNKNOWN letters when its file does not tell. */
     xmb_view shown;
-    /** ROW_RECORD_GAME or ROW_RECORD_SAVE. */
+    /** The record's kind (row_record.h). */
     char kind;
+    /**
+     * Whether the row's save folder name, or its game's ID, is one a save folder's name can be or
+     * start with: the row's own actions take no other (save_folder_name.h).
+     */
+    uint8_t acts;
 } menu_head;
 
 /** The target as read: its head, and its record's fields, unescaped. */
@@ -52,17 +58,20 @@ typedef struct
 int menu_target_write(enum menu_place place, xmb_view shown, const char *record);
 
 /**
+ * Whether the target is the one menu_target_write leaves for these.
+ * @return 0 as well when there is no target
+ */
+int menu_target_is(enum menu_place place, xmb_view shown, const char *record);
+
+/**
  * Reads the target's head, without its fields.
- * @return 1 when the target is there and its kind a game's or a save's
+ * @return 1 when the target is there and its kind a record's
  */
 int menu_target_peek(menu_head *head);
 
-/** Whether the shown view is known. */
-int menu_head_view_known(const menu_head *head);
-
 /**
  * Reads the whole target; menu_target_free gives its text back.
- * @return 1 when the target is there and its record a game's or a save's
+ * @return 1 when the target is there and its record a valid one
  */
 int menu_target_read(menu_target *target);
 

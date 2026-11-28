@@ -9,6 +9,12 @@
 int menu_view_loaded(void);
 
 /**
+ * Whether one of the save menu's full-screen pages is open over the XMB: its information, delete,
+ * list, frame, conflict or dialog page; its options menu alone is none.
+ */
+int menu_view_page_open(void);
+
+/**
  * Has paf load the save menu's view, which then opens its menu for the target the launcher left.
  * @return 0 when the load was not asked for, as its files are missing
  */

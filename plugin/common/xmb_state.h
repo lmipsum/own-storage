@@ -6,14 +6,17 @@
 #ifndef OWNS_XMB_STATE_H
 #define OWNS_XMB_STATE_H
 
-/** Saves explore_plugin's view, its active page node and its focused list. */
+/**
+ * Saves explore_plugin's view, its active page node and its focused list, whose other rows' labels
+ * fade out.
+ */
 void xmb_state_save(void);
 
 /**
  * Gives the input back to the XMB's list: makes explore_plugin the active view, activates the page
  * node saved (else its list page by name), and focuses the list saved while that is still one of
- * explore_plugin's lists (else the level the user is on). xmb_plugin's page is the fallback. The
- * saved state is used up.
+ * explore_plugin's lists (else the level the user is on), whose other rows' labels fade in again.
+ * xmb_plugin's page is the fallback. The saved state is used up.
  */
 void xmb_state_restore(void);
 

@@ -25,6 +25,12 @@ exports:
   - name: View_SetEventHandler
     nid: '0x9db21a04'
     signature: 'void View_SetEventHandler(int view, const void *entries);'
+  - name: DateTime_Format
+    nid: '0xed5fde32'
+    signature: 'int DateTime_Format(const void *date_time, unsigned short *text, unsigned int room, const unsigned short *format);'
+  - name: View_SetInterface
+    nid: '0x0a1dc401'
+    signature: 'int View_SetInterface(int view, int id, const void *entries);'
   - name: Module_SetInterface
     nid: '0x3f7cb0bf'
     signature: 'int Module_SetInterface(int module, int id, const void *entries);'
@@ -46,6 +52,12 @@ exports:
   - name: PhXmList_WidgetType
     nid: '0x4ff7b8a9'
     signature: 'const char *PhXmList_WidgetType(void);'
+  - name: PhXmBar_WidgetType
+    nid: '0x703117ad'
+    signature: 'const char *PhXmBar_WidgetType(void);'
+  - name: PhXmBar_GetFocusedItemIndex
+    nid: '0x6c8f62f7'
+    signature: 'int PhXmBar_GetFocusedItemIndex(void *bar, int category);'
   - name: PhXmList_GetItemWidget
     nid: '0x796a32fe'
     signature: 'void *PhXmList_GetItemWidget(void *list, int item);'
@@ -73,3 +85,132 @@ exports:
   - name: PhInfoList_Create
     nid: '0xee05cf53'
     signature: 'int PhInfoList_Create(void *list, int rows, float value);'
+  - name: PhCheckBox_ctor
+    nid: '0x176e3bc4'
+    signature: 'void PhCheckBox_ctor(void *box, void *parent, void *appear);'
+  - name: PhCheckBox_Create
+    nid: '0xb7377945'
+    signature: 'int PhCheckBox_Create(void *box);'
+  - name: PhCheckBox_SetCheck
+    nid: '0x5a85befc'
+    signature: 'int PhCheckBox_SetCheck(void *box, int checked, int animate);'
+  - name: PhCheckBox_WidgetType
+    nid: '0xbf66bf2d'
+    signature: 'const char *PhCheckBox_WidgetType(void);'
+  - name: PhButton_ctor
+    nid: '0x21c770a3'
+    signature: 'void PhButton_ctor(void *button, void *parent, void *appear);'
+  - name: PhButton_WidgetType
+    nid: '0x24a5bd6b'
+    signature: 'const char *PhButton_WidgetType(void);'
+  - name: paf_appear_ctor
+    nid: '0xb90ff595'
+    signature: 'void paf_appear_ctor(void *appear, int zero, int zero_too, int zero_three);'
+  - name: View_GetTexture
+    nid: '0x3a8454fc'
+    signature: 'void View_GetTexture(void *reference, int view, const char *name);'
+  - name: PhWidget_UpdateCameras
+    nid: '0x613a24bf'
+    signature: 'int PhWidget_UpdateCameras(void *widget);'
+  - name: PhWidget_FocusGlow
+    nid: '0x51f323aa'
+    signature: 'void PhWidget_FocusGlow(void *widget, int on, int animate);'
+  - name: PhXmList_SetItemAlpha
+    nid: '0x9624ddc9'
+    signature: 'void PhXmList_SetItemAlpha(void *list, float alpha, float milliseconds, float delay);'
+  - name: PhXmList_SetOtherLabelAlpha
+    nid: '0x33a47c59'
+    signature: 'void PhXmList_SetOtherLabelAlpha(void *list, float alpha, float milliseconds, float delay);'
+  - name: PhHandler_SetTimerCB
+    nid: '0x54d21b47'
+    signature: 'int PhHandler_SetTimerCB(void *handler, int id, void *callback, void *data, float milliseconds);'
+  - name: PhHandler_SetIntervalCB
+    nid: '0x12bb8e3f'
+    signature: 'int PhHandler_SetIntervalCB(void *handler, int id, void *callback, void *data, float milliseconds);'
+  - name: PhHandler_KillTimerCB
+    nid: '0x2cba5a33'
+    signature: 'int PhHandler_KillTimerCB(void *handler, int id);'
+  - name: PhHandler_IsTimerCB
+    nid: '0x4d0caa13'
+    signature: 'int PhHandler_IsTimerCB(void *handler, int id);'
+  - name: PhXmItem_BlinkStart
+    nid: '0x55fe8b14'
+    signature: 'void PhXmItem_BlinkStart(void *item, float milliseconds);'
+  - name: PhXmItem_BlinkEnd
+    nid: '0x3a50e116'
+    signature: 'void PhXmItem_BlinkEnd(void *item, float milliseconds);'
+  - name: PhText_ReleaseSurface
+    nid: '0xbd01aef9'
+    signature: 'void PhText_ReleaseSurface(void *text);'
+  - name: PhText_GetVisibleLines
+    nid: '0x68d2b06d'
+    signature: 'float PhText_GetVisibleLines(const void *text);'
+  - name: PhText_GetLineCount
+    nid: '0xe8355fcc'
+    signature: 'unsigned int PhText_GetLineCount(const void *text);'
+  - name: PhXmItem_ctor
+    nid: '0x3441b471'
+    signature: 'void PhXmItem_ctor(void *item, void *parent, void *appear);'
+  - name: PhXmItem_IconSize
+    nid: '0x34c6c205'
+    signature: 'int PhXmItem_IconSize(void *item, const float *offset, float offset_x, float offset_y, int x, int y, int z);'
+  - name: PhWidget_SetObjectFlags
+    nid: '0xf3ba0bd0'
+    signature: 'void PhWidget_SetObjectFlags(void *widget, int flags);'
+  - name: PhPlane_ctor
+    nid: '0x8abae2f3'
+    signature: 'void PhPlane_ctor(void *plane, void *parent, void *appear);'
+  - name: PhWidget_ReorderChildren
+    nid: '0xb5505299'
+    signature: 'int PhWidget_ReorderChildren(void *parent, const void *child, const void *next_to, int flags);'
+  - name: Image_Open
+    nid: '0x7968b603'
+    signature: 'void *Image_Open(const char *path, void *heap, int format, unsigned int extra_a, unsigned int extra_b);'
+  - name: Image_SetExtent
+    nid: '0x84529acc'
+    signature: 'void Image_SetExtent(void *image, const int *extent, int resize);'
+  - name: ImageAttr_SetDecOption
+    nid: '0xfdcb65d3'
+    signature: 'void ImageAttr_SetDecOption(void *attr, int code, int value);'
+  - name: Image_ToBuffer
+    nid: '0xc4f74046'
+    signature: 'void Image_ToBuffer(void *buffer, void *image, int whole);'
+  - name: Image_dtor
+    nid: '0xc69eca71'
+    signature: 'void Image_dtor(void *image);'
+  - name: Surface_new
+    nid: '0x278774de'
+    signature: 'void *Surface_new(unsigned int size);'
+  - name: Surface_ctor
+    nid: '0x0c74837d'
+    signature: 'void Surface_ctor(void *surface, void *pool, int width, int height, int mode, int order, int flag, int layout, int count);'
+  - name: SurfaceBase_PixelsToBytes
+    nid: '0xb8a630cd'
+    signature: 'int SurfaceBase_PixelsToBytes(const void *surface, int pixels);'
+  - name: Surface_Copy
+    nid: '0x0cc51d56'
+    signature: 'int Surface_Copy(void *surface, int at, const void *pixels, int order, int pitch, int rows);'
+  - name: Surface_LockReferences
+    nid: '0xc9826818'
+    signature: 'void Surface_LockReferences(void);'
+  - name: Surface_UnlockReferences
+    nid: '0x4192b349'
+    signature: 'void Surface_UnlockReferences(void);'
+  - name: GraphicsMemoryArea_AllocFromHeap
+    nid: '0x4922a06a'
+    signature: 'void *GraphicsMemoryArea_AllocFromHeap(int device, int kind, unsigned int alignment, unsigned int size);'
+  - name: GraphicsMemoryArea_Free
+    nid: '0x9ba36d14'
+    signature: 'void GraphicsMemoryArea_Free(void *area);'
+  - name: SurfacePool_ctor
+    nid: '0x8ef81bfe'
+    signature: 'void SurfacePool_ctor(void *pool, void *area, int size, const char *name, int flags);'
+  - name: PhList_GetPartsWidget
+    nid: '0x14ebb064'
+    signature: 'void *PhList_GetPartsWidget(void *list, int part);'
+  - name: PhWidget_GetPos
+    nid: '0xa921d353'
+    signature: 'void PhWidget_GetPos(float *position, void *widget, void *relative, const float *offset);'
+  - name: PhWidget_SetPos_ontimer
+    nid: '0xadf743e4'
+    signature: 'void PhWidget_SetPos_ontimer(void *widget, const float *position, void *relative);'

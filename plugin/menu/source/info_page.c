@@ -8,11 +8,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "button_hints.h"
 #include "owns_log.h"
 #include "owns_paths.h"
 #include "paf.h"
-#include "vshcommon.h"
 #include "vtable.h"
+#include "widget_look.h"
 #include "widget_text.h"
 
 // What explore_plugin allocates for a PhInfoList.
@@ -29,7 +30,6 @@
 #define SET_STYLE_INT_SLOT 0xa8
 #define SET_STYLE_FLAG_SLOT 0xb8
 #define SET_STYLE_METRIC_SLOT 0xf4
-#define SET_FOCUS_SLOT 0x130
 #define LAYOUT_POS_X_METRIC 0x1da
 #define LAYOUT_POS_Y_METRIC 0x1db
 #define LAYOUT_POS_ANCHOR 6
@@ -42,7 +42,6 @@
 #define COLUMN_WIDTH_MODE 5
 #define LABEL_WIDTH_METRIC 0x1e0
 #define VALUE_WIDTH_METRIC 0x1e1
-#define FOCUS_MODE 2
 
 /** Sets a row's label and value. */
 static void set_row(void *list, int index, const info_row *row)
@@ -109,9 +108,9 @@ int info_page_open(int view, const info_row *rows, int count, enum xmb_backdrop 
         set_row(list, index, &rows[index]);
     }
     style_list(list);
-    typedef void (*set_focus)(void *widget, void *event, unsigned int mode);
-    ((set_focus)virtual_function(list, SET_FOCUS_SLOT))(list, NULL, FOCUS_MODE);
-    // As explore_plugin's Info shows O's hint; the page's close hides it again.
-    ShowButtonNavigation_Back(1);
+    widget_set_focus(list);
+    // As explore_plugin's Info shows O's hint, its word set too, as a page before may have left
+    // none; the page's close hides it again.
+    button_hints_show_back_only(BACK_HINT_BACK);
     return 1;
 }

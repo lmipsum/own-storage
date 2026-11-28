@@ -32,6 +32,32 @@ size_t owns_text_put_hex(char *text, size_t length, uint32_t value)
     return length;
 }
 
+size_t owns_text_put_decimal(char *text, size_t length, size_t room, uint32_t value, int digits)
+{
+    char reversed[OWNS_DECIMAL_DIGITS_MAX];
+    int count = 0;
+    do
+    {
+        reversed[count++] = (char)('0' + value % 10);
+        value /= 10;
+    } while (value > 0 && count < OWNS_DECIMAL_DIGITS_MAX);
+    while (count < digits && count < OWNS_DECIMAL_DIGITS_MAX)
+    {
+        reversed[count++] = '0';
+    }
+    // A number cut short would be a wrong one: none is written then.
+    if (length + (size_t)count >= room)
+    {
+        return length;
+    }
+    while (count > 0)
+    {
+        text[length++] = reversed[--count];
+    }
+    text[length] = '\0';
+    return length;
+}
+
 uint32_t owns_text_get_hex(const char *text, int *valid)
 {
     uint32_t value = 0;

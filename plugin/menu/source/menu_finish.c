@@ -5,13 +5,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "button_hints.h"
 #include "menu_release.h"
 #include "option_menu_close.h"
 #include "owns_log.h"
 #include "owns_paths.h"
 #include "owns_text.h"
 #include "paf.h"
-#include "vshcommon.h"
 #include "xmb_backdrop.h"
 #include "xmb_state.h"
 
@@ -27,6 +27,13 @@ static void hand_over(enum menu_end end)
         owns_log(owns_write_file(OWNS_LAUNCH_REQUEST, "launch") ? "launch requested"
                                                                 : "launch not requested");
     }
+}
+
+/** Closes one of the view's pages; one that is not open stays so. */
+static void close_page(int view, const char *page)
+{
+    owns_log(page);
+    owns_log_value("page closed", (uint32_t)View_PageClose(view, page));
 }
 
 void menu_end_closed(enum menu_end end)
@@ -49,17 +56,30 @@ void menu_close_pages(int view, enum menu_pages pages, enum menu_end end)
 {
     // Its hint and the XMB's looks go back first, each look with its own close, and the XMB has
     // the input before the pages close, so that neither stays on a page's widget.
-    ShowButtonNavigation_Back(0);
-    xmb_backdrop_clear(pages == MENU_PAGES_INFO ? XMB_BACKDROP_INFO : XMB_BACKDROP_UTILITY);
-    xmb_state_restore();
-    if (pages == MENU_PAGES_QUESTION)
+    button_hints_hide();
+    // An information page is shown over either look; both are put back, as recovery does.
+    if (pages == MENU_PAGES_INFO)
     {
-        owns_log_value("dialog page closed", (uint32_t)View_PageClose(view, OWNS_DIALOG_PAGE));
-        owns_log_value("delete page closed", (uint32_t)View_PageClose(view, OWNS_DELETE_PAGE));
+        xmb_backdrop_clear(XMB_BACKDROP_INFO);
     }
-    else
+    xmb_backdrop_clear(XMB_BACKDROP_UTILITY);
+    xmb_state_restore();
+    switch (pages)
     {
-        owns_log_value("info page closed", (uint32_t)View_PageClose(view, OWNS_INFO_PAGE));
+    case MENU_PAGES_QUESTION:
+        close_page(view, OWNS_DIALOG_PAGE);
+        close_page(view, OWNS_DELETE_PAGE);
+        break;
+    case MENU_PAGES_BATCH:
+        close_page(view, OWNS_DIALOG_PAGE);
+        close_page(view, OWNS_CONFLICT_PAGE);
+        close_page(view, OWNS_FRAME_PAGE);
+        close_page(view, OWNS_LIST_PAGE);
+        break;
+    case MENU_PAGES_INFO:
+    default:
+        close_page(view, OWNS_INFO_PAGE);
+        break;
     }
     hand_over(end == MENU_END_PAGE_OPEN ? MENU_END_CLOSE : end);
 }

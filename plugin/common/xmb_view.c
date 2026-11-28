@@ -37,10 +37,16 @@ xmb_view xmb_view_read(void)
 {
     xmb_view view = {XMB_VIEW_SORT_LETTERS[0], XMB_VIEW_GROUP_LETTERS[0]};
     char text[VIEW_BYTES];
-    if (owns_read_file(OWNS_VIEW_FILE, text, sizeof text) >= 2 && xmb_view_is_sort(text[0]) &&
-        xmb_view_is_group(text[1]))
+    if (owns_read_file(OWNS_VIEW_FILE, text, sizeof text) < 2)
+    {
+        return view;
+    }
+    if (xmb_view_is_sort(text[0]))
     {
         view.sort = text[0];
+    }
+    if (xmb_view_is_group(text[1]))
+    {
         view.group = text[1];
     }
     return view;

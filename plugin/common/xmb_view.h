@@ -5,11 +5,11 @@
 #ifndef OWNS_XMB_VIEW_H
 #define OWNS_XMB_VIEW_H
 
-// The letters in the order the Sort By and Group Content submenus list them: newest first, oldest
-// first, by title, by subtitle; a folder per game, all in one list.
-#define XMB_VIEW_SORT_LETTERS "dots"
+// The letters in the order the Sort By and Group Content submenus list them: newest first, by
+// title; a folder per game, all in one list.
+#define XMB_VIEW_SORT_LETTERS "dt"
 #define XMB_VIEW_GROUP_LETTERS "ta"
-#define XMB_VIEW_SORTS 4
+#define XMB_VIEW_SORTS 2
 #define XMB_VIEW_GROUPS 2
 // The group of a folder per game, which the list files of each game's saves are always in.
 #define XMB_VIEW_BY_TITLE 't'
@@ -29,7 +29,11 @@ int xmb_view_is_sort(char letter);
 /** Whether a letter is one of a group's. */
 int xmb_view_is_group(char letter);
 
-/** The view the user chose last; newest first by title, as the app has it, when none is kept. */
+/**
+ * The view the user chose last; newest first by title, as the app has it, when none is kept. A
+ * letter that is none of its set's, as of a sort no longer offered, gives way to the set's first,
+ * and the other letter stays.
+ */
 xmb_view xmb_view_read(void);
 
 /**

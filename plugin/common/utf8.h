@@ -42,4 +42,11 @@ size_t utf16_put(unsigned short *units, size_t length, size_t room, unsigned int
  */
 unsigned int utf16_next(const unsigned short *units, size_t count, size_t *index);
 
+/**
+ * A NUL-ended UTF-16 text as UTF-8, as much as there is room for.
+ * @param room the text's buffer bytes
+ * @return the UTF-8 text's length
+ */
+size_t utf8_from_utf16(const unsigned short *units, char *text, size_t room);
+
 #endif

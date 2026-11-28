@@ -28,6 +28,14 @@ typedef struct
 int explore_query_lists(uint32_t *lists, int room);
 
 /**
+ * The list of the folder level above the current one. Each open folder level is a category of its
+ * own in the focused entry's categories, so the parent is the deepest list of the category before
+ * the current one. Every step is checked to be as traced; nothing is written.
+ * @return the list; 0 when there is no level above, or explore_plugin is not as traced
+ */
+uint32_t explore_query_parent_list(void);
+
+/**
  * The stored query URL of one of explore_query_lists' lists.
  * @return 1 when it has one, as traced
  */
@@ -46,13 +54,6 @@ int explore_query_url(explore_url *url);
  */
 void explore_url_copy(const explore_url *url, char *text);
 
-/**
- * Hands explore_plugin an XMB command for its command runner, as explore_plugin's own scripts do.
- * explore_plugin may read it after the call, so it must be a text that stays.
- * @return 1 when explore_plugin took it
- */
-int explore_command(const char *command);
-
 // How long a wait on explore_plugin lasts: a check every 0.1 s, at most 2 s.
 #define EXPLORE_WAIT_MICROSECONDS 100000
 #define EXPLORE_WAIT_ROUNDS 20
@@ -60,7 +61,7 @@ int explore_command(const char *command);
 /**
  * Hands explore_plugin a command, waiting while its runner is busy with another: the runner takes
  * one command at a time, and refuses the next until it is done with the one before.
- * @param command a text that stays, as for explore_command
+ * @param command a text that stays, as for explore_command (explore_command.h)
  * @return 1 when explore_plugin took it; 0 when its runner stayed busy
  */
 int explore_command_wait(const char *command);

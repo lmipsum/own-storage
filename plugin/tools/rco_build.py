@@ -5,7 +5,8 @@ that are the same in every language the system has.
 The layout is the one the system's own RCOs have, as RCOMage reads and writes them: a header, the
 zlib-packed tables (entries, label hash tables, labels, event names), then one zlib-packed text
 block per language. The description names the RCO, its texts and its pages; an object gives its
-kind, its name, the attributes that differ from its kind's defaults below, and its children.
+kind, its name, the attributes that differ from its kind's defaults below, and its children. An
+attribute that refers to a text names its label, one that refers to an object names the object.
 
 Usage: rco_build.py <description.json> <output.rco>
 """
@@ -37,7 +38,10 @@ UTF16 = 1
 # The system's languages, in the order explore_plugin's RCO lists them.
 LANGUAGES = [6, 1, 2, 4, 5, 0, 9, 7, 8, 3, 11, 10, 14, 12, 15, 13, 16, 17, 18, 19]
 # An event's reference names it in the event table; "native:/" events go to the module's handlers.
+# A text's reference is its index in the text table, an object's its entry's offset.
 EVENT_REFERENCE = 0x04000000
+TEXT_REFERENCE = 0x04010000
+OBJECT_REFERENCE = 0x04070000
 NO_REFERENCE = 0xFFFF0000
 EVENT_PREFIX = "native:/"
 
@@ -143,6 +147,28 @@ KINDS = {
     ),
     "plane": (2, _POSITION + [("image", "reference", None), ("unknownInt24", "word", 0)]),
     "text": (13, _TEXT),
+    # The Saved Data Utility's buttons (ps3_savedata_plugin's cmdbtn_*): their images, the label's
+    # text, their events, and where the focus moves up and down to: a button, or an event that
+    # decides (as its cmdbtn_nosave's OnBtnCnfFocusUp/Down); the images are set in code.
+    "button": (
+        3,
+        _POSITION
+        + [
+            ("image", "reference", None),
+            ("shadow", "reference", None),
+            ("focusImage", "reference", None),
+            ("label", "text", None),
+            ("onPush", "event", None),
+            ("onFocusIn", "event", None),
+            ("onFocusOut", "event", None),
+            ("onFocusLeft", "event", None),
+            ("unknownEvent39", "event", None),
+            ("focusUp", "focus", None),
+            ("focusDown", "focus", None),
+            ("unknownEvent45", "event", None),
+            ("unknownInt47", "word", 0),
+        ],
+    ),
     "mlist": (
         9,
         _POSITION
@@ -238,6 +264,9 @@ class RcoWriter:
         # Offset 0 is the empty name, which no reference uses.
         self.events = NameTable(b"\0" * 4)
         self.objects = []
+        self.text_index = {}
+        # Object references, (where, name), set once every object has its offset.
+        self.object_references = []
 
     def position(self) -> int:
         """The offset the next table entry gets."""
@@ -265,6 +294,14 @@ class RcoWriter:
                 body += struct.pack(">II", NO_REFERENCE, NONE)
             elif kind == "reference":
                 raise ValueError(f"{node['name']}: {name} can only be null")
+            elif kind == "text":
+                body += struct.pack(">II", TEXT_REFERENCE, self.text_index[value])
+            elif kind == "focus" and isinstance(value, dict):
+                body += struct.pack(">II", EVENT_REFERENCE,
+                                    self.events.offset(EVENT_PREFIX + value["event"]))
+            elif kind in ("object", "focus"):
+                self.object_references.append((self.position() + ENTRY_BYTES + len(body) + 4, value))
+                body += struct.pack(">II", OBJECT_REFERENCE, 0)
             else:
                 body += struct.pack(">II", EVENT_REFERENCE,
                                     self.events.offset(EVENT_PREFIX + value))
@@ -321,7 +358,9 @@ class RcoWriter:
     def build(self, description: dict) -> bytes:
         """The whole RCO."""
         texts = list(description["texts"].items())
+        self.text_index = {label: index for index, (label, _) in enumerate(texts)}
         main = self.position()
+
         label = self.labels.offset(description["name"])
         self.tables += entry(MAIN_TABLE, 1, label, 0, ENTRY_BYTES, 2, 0, 0)
         text_table, languages, blocks = self.write_texts(main, texts)
@@ -332,6 +371,9 @@ class RcoWriter:
         previous = 0
         for index, page in enumerate(pages):
             previous = self.write_object(page, object_table, previous, index == len(pages) - 1)
+        offsets = dict(self.objects)
+        for at, name in self.object_references:
+            struct.pack_into(">I", self.tables, at - TABLES_START, offsets[name])
 
         text_pointers = self.position()
         for _, at in sorted(languages):

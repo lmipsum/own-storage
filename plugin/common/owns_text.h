@@ -9,6 +9,8 @@
 
 // A word as owns_text_put_hex writes it.
 #define OWNS_HEX_DIGITS 8
+// A word's most decimal digits.
+#define OWNS_DECIMAL_DIGITS_MAX 10
 
 /** A NUL-ended text's length. */
 size_t owns_text_length(const char *text);
@@ -26,6 +28,13 @@ size_t owns_text_append(char *text, size_t length, size_t room, const char *part
  * @return the text's new length
  */
 size_t owns_text_put_hex(char *text, size_t length, uint32_t value);
+
+/**
+ * Appends a number in decimal, with the closing NUL, when it fits whole.
+ * @param digits the fewest digits: leading zeros make up the rest
+ * @return the text's new length; unchanged when the number does not fit
+ */
+size_t owns_text_put_decimal(char *text, size_t length, size_t room, uint32_t value, int digits);
 
 /**
  * Reads OWNS_HEX_DIGITS hex digits as a word.

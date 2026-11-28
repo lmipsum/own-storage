@@ -99,11 +99,13 @@ static int wait_deepest(uint32_t list)
  * From a game's folder to all the saves in one list: the folder's parent, the saves in the cloud,
  * switches to the menu's file of the view, then the folder closes, which a list of all saves has
  * no place for, and the parent reloads.
+ * @param folder the game folder's list, the deepest open one
  */
-static int leave_game_folder(const uint32_t *lists, int count, xmb_view view)
+static int leave_game_folder(uint32_t folder, xmb_view view)
 {
+    const uint32_t parent_list = explore_query_parent_list();
     explore_url url;
-    if (count < 2 || !explore_query_list_url(lists[count - 2], &url))
+    if (parent_list == 0 || !explore_query_list_url(parent_list, &url))
     {
         owns_log("list not switched: no parent list");
         return 0;
@@ -115,8 +117,8 @@ static int leave_game_folder(const uint32_t *lists, int count, xmb_view view)
     }
     // Checked again right before the close, as the user may have moved on since: close_list closes
     // whatever list is the deepest then.
-    const int closed = is_deepest(lists[count - 1]) && explore_command_wait("close_list") &&
-                       wait_deepest(lists[count - 2]);
+    const int closed =
+        is_deepest(folder) && explore_command_wait("close_list") && wait_deepest(parent_list);
     if (!closed)
     {
         owns_log("game folder not closed");
@@ -168,7 +170,7 @@ int list_switch_to_kept_view(void)
     xmb_view view = xmb_view_read();
     if (file == LIST_FILE_SAVES && view.group != XMB_VIEW_BY_TITLE)
     {
-        return leave_game_folder(lists, count, view);
+        return leave_game_folder(lists[count - 1], view);
     }
     // A game's folder stays one of the folders per game, whatever group was kept before.
     if (file == LIST_FILE_SAVES)

@@ -30,6 +30,8 @@ enum menu_pages
     MENU_PAGES_INFO,
     /** A delete question's page and its dialog's page. */
     MENU_PAGES_QUESTION,
+    /** A batch's pages: the list page, its frame's page, the conflict page and the dialog page. */
+    MENU_PAGES_BATCH,
 };
 
 /** Closes the menu's full-screen pages, puts the XMB's looks back and ends the menu. */

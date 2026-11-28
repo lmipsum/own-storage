@@ -40,7 +40,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Sync tests on the PC
+      - name: Sync and plugin tests on the PC
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libjson-c-dev libmbedtls-dev
@@ -85,7 +85,7 @@ jobs:
             -DMBEDTLS_FATAL_WARNINGS=OFF \
             -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_INSTALL_PREFIX=/tmp/mbedtls-ppc64
           cmake --build /tmp/mbedtls/build --parallel --target install
-      - name: Sync tests on a big-endian CPU (the PS3's byte order)
+      - name: Sync and plugin tests on a big-endian CPU (the PS3's byte order)
         run: |
           make -C tests test CROSS=powerpc64-linux-gnu- RUN=qemu-ppc64 JSON_C=/tmp/json-c-ppc64 \
             MBEDTLS=/tmp/mbedtls-ppc64

@@ -1,0 +1,34 @@
+# The VSH's vshmain_ext library, whose content info panel the launcher shows by the XMB's rows; the
+# NIDs are the system's.
+library: vshmain_ext
+module: vshmain_ext
+archive_name: vshmain_ext
+version: 1
+exports:
+  - name: ContentInfo_ctor
+    nid: '0xceb85584'
+    signature: 'void ContentInfo_ctor(void *info, int flags, void *back_page, void *front_page);'
+  - name: ContentInfo_Destroy
+    nid: '0x6646c4af'
+    signature: 'void ContentInfo_Destroy(void *info, int pages_alive);'
+  - name: ContentInfo_SetLayout
+    nid: '0xd615b9bd'
+    signature: 'void ContentInfo_SetLayout(void *info, int layout);'
+  - name: ContentInfo_SetText
+    nid: '0x9be84c11'
+    signature: 'void ContentInfo_SetText(void *info, const void *text, int part);'
+  - name: ContentInfo_SetTexture
+    nid: '0x0cc64396'
+    signature: 'void ContentInfo_SetTexture(void *info, const void *surface, int part);'
+  - name: ContentInfo_Home
+    nid: '0xe7276f50'
+    signature: 'void ContentInfo_Home(void *info, float milliseconds, float delay);'
+  - name: ContentInfo_Show
+    nid: '0xf733525e'
+    signature: 'void ContentInfo_Show(void *info, float milliseconds, float delay);'
+  - name: ContentInfo_Hide
+    nid: '0xfeb981e6'
+    signature: 'void ContentInfo_Hide(void *info, float milliseconds, float delay);'
+  - name: ContentInfo_Menu
+    nid: '0x888be764'
+    signature: 'void ContentInfo_Menu(void *info, float milliseconds, float delay);'

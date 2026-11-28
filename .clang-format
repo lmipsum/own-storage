@@ -7,3 +7,5 @@ ColumnLimit: 100
 AllowShortFunctionsOnASingleLine: Empty
 # PSL1GHT headers depend on their include order (ppu-types.h first).
 SortIncludes: Never
+# Every file ends in a newline.
+InsertNewlineAtEOF: true

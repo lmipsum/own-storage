@@ -99,6 +99,18 @@ int row_record_split(char *line, const char **fields, int room)
 
 int row_record_valid(char kind, int field_count)
 {
-    return (kind == ROW_RECORD_GAME && field_count >= ROW_GAME_FIELDS) ||
+    return (kind == ROW_RECORD_CLOUD && field_count >= ROW_CLOUD_FIELDS) ||
+           (kind == ROW_RECORD_UPLOAD && field_count >= ROW_UPLOAD_FIELDS) ||
+           (kind == ROW_RECORD_GAME && field_count >= ROW_GAME_FIELDS) ||
            (kind == ROW_RECORD_SAVE && field_count >= ROW_SAVE_FIELDS);
+}
+
+int row_record_kind_known(char kind)
+{
+    return row_record_found_by_key(kind) || kind == ROW_RECORD_GAME || kind == ROW_RECORD_SAVE;
+}
+
+int row_record_found_by_key(char kind)
+{
+    return kind == ROW_RECORD_CLOUD || kind == ROW_RECORD_UPLOAD;
 }

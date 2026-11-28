@@ -9,6 +9,7 @@
 #include "owns_log.h"
 #include "owns_paths.h"
 #include "owns_text.h"
+#include "save_folder_name.h"
 #include "vsh_types.h"
 
 // The request while its batch is registered: the app's file renamed, so the app writes a new one.
@@ -28,7 +29,6 @@
 #define FOLDER_HOME "/dev_hdd0/home/"
 #define FOLDER_USER_DIGITS 8
 #define FOLDER_SAVEDATA "/savedata/"
-#define FOLDER_NAME_MAX 31
 #define COMMAND_START "metagen_sync directory "
 #define COMMAND_END " 1"
 // How much of a refused line the log shows.
@@ -60,13 +60,6 @@ static int take_text(const char *line, uint32_t length, uint32_t *at, const char
     return 1;
 }
 
-/** Whether a byte may be in a save folder's name: A-Z, 0-9, '_' and '-', as the system's are. */
-static int name_byte(char byte)
-{
-    return (byte >= 'A' && byte <= 'Z') || (byte >= '0' && byte <= '9') || byte == '_' ||
-           byte == '-';
-}
-
 /** Whether a line is exactly a save folder of a user's savedata, and nothing else. */
 static int folder_valid(const char *line, uint32_t length)
 {
@@ -82,19 +75,8 @@ static int folder_valid(const char *line, uint32_t length)
             return 0;
         }
     }
-    if (!take_text(line, length, &at, FOLDER_SAVEDATA) || at == length ||
-        length - at > FOLDER_NAME_MAX)
-    {
-        return 0;
-    }
-    for (; at < length; ++at)
-    {
-        if (!name_byte(line[at]))
-        {
-            return 0;
-        }
-    }
-    return 1;
+    return take_text(line, length, &at, FOLDER_SAVEDATA) &&
+           save_folder_name_valid(line + at, length - at);
 }
 
 /** Whether two texts of a length have the same bytes. */

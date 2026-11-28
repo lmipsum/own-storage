@@ -1,16 +1,15 @@
 {
   "name": "owns_menu",
   "texts": {
-    "msg_info": "Information",
+    "msg_copy": "Copy",
     "msg_del": "Delete",
-    "msg_owns_download_all": "Download All",
-    "msg_owns_delete_all": "Delete All",
+    "msg_info": "Information",
+    "msg_del_plural": "Delete Multiple",
+    "msg_copy_plural": "Copy Multiple",
     "msg_sort": "Sort By",
     "msg_folder_class_with_icon": "Group Content",
     "msg_updated_date_r": "Update Date ▼",
-    "msg_updated_date_f": "Update Date ▲",
     "msg_title_f": "Title Name",
-    "msg_subtitle_f": "Sub-Title",
     "msg_title_folder": "By Title",
     "msg_all": "All",
     "msg_title": "Title",
@@ -19,12 +18,31 @@
     "msg_size": "Size",
     "msg_info_detail": "Details",
     "msg_folder": "Folder",
+    "msg_space": "Free Space",
     "msg_savedata_count": "Saves",
     "msg_savedata_count_value": "%1 Save",
     "msg_savedatas_count_value": "%1 Saves",
     "msg_savedata_delete_ask": "The saved data will be deleted.\nAre you sure you want to continue?",
     "msg_owns_delete_all_ask":
-      "All saved data of this game in the cloud will be deleted.\nAre you sure you want to continue?"
+      "All saved data of this game in the cloud will be deleted.\nAre you sure you want to continue?",
+    "msg_copy_savedata_select": "Select the saved data to copy.",
+    "msg_delete_savedata_select": "Select the saved data to delete.",
+    "msg_select_all": "Select All",
+    "msg_deselect_all": "Clear All",
+    "msg_fix": "OK",
+    "msg_savedata_delete_plural_ask":
+      "The selected saved data will be deleted.\nAre you sure you want to continue?",
+    "msg_save_destination_select": "Select the destination.",
+    "msg_usb_id": "USB Device (%1)",
+    "msg_error_same_savedata_cannot_copy":
+      "The data cannot be saved. There is saved data with the same name at the save destination.",
+    "msg_overwrite_save": "Overwrite and Save",
+    "msg_save_no": "Do Not Save",
+    "msg_apply_all": "Apply to All",
+    "msg_copy_cancel_ask": "Do you want to cancel the copy operation?",
+    "msg_error_copy": "An error occurred during the copy operation.",
+    "msg_savedata_copy_ask2": "Do you want to copy the saved data?",
+    "msg_same_savedata_with_username": "There is saved data with the same name at save destination, \"%1\"."
   },
   "pages": [
     {
@@ -207,6 +225,197 @@
     {
       "kind": "page",
       "name": "owns_dialog"
+    },
+    {
+      "kind": "page",
+      "name": "owns_list",
+      "attributes": {"onCancel": "Owns::cbListCancel"},
+      "children": [
+        {
+          "kind": "plane",
+          "name": "thumb_info_base",
+          "attributes": {"iconOffset": 0, "unknown17": "0x10cfe", "unknown18": 0, "unknown19": 0}
+        },
+        {
+          "kind": "plane",
+          "name": "plane_src_content_info",
+          "attributes": {
+            "alphaScale": 0.0, "iconOffset": 0, "unknown17": 0, "unknown18": 0, "unknown19": 0
+          },
+          "children": [
+            {
+              "kind": "text",
+              "name": "text_select_subtitle",
+              "attributes": {
+                "iconOffset": "0x110000", "unknown17": "0xcff", "unknown18": "0xd05",
+                "unknown19": 0, "unknownInt20": "0x913", "unknownInt21": "0x914",
+                "unknown22": "0x0", "unknownInt56": "0x13"
+              }
+            },
+            {
+              "kind": "text",
+              "name": "text_select_detail",
+              "attributes": {
+                "iconOffset": "0x110000", "unknown17": "0xcff", "unknown18": "0xd01",
+                "unknown19": 0, "unknownInt20": "0x8fe", "unknownInt21": "0xd03",
+                "unknown22": "0x0", "unknownInt27": "0x1010001", "unknownInt56": "0x91d",
+                "unknownInt57": "0x908"
+              }
+            },
+            {
+              "kind": "text",
+              "name": "text_select_detail_omit",
+              "attributes": {
+                "iconOffset": "0x110000", "unknown17": "0x10cff", "unknown18": "0x10d04",
+                "unknown19": 0, "unknownInt20": "0x10000", "unknownInt21": "0x10000",
+                "unknownInt27": "0x1000001", "unknown55": "0xffffffff",
+                "unknownInt56": "0x91d", "unknownInt57": "0x908"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "plane",
+          "name": "plane_src_cmdbtn",
+          "attributes": {
+            "alphaScale": 0.0, "iconOffset": 0, "unknown17": "0x101c6", "unknown18": "0x101c7",
+            "unknown19": 0, "unknownInt20": "0x101c8", "unknownInt21": "0x101c9"
+          },
+          "children": [
+            {
+              "kind": "button",
+              "name": "cmdbtn_select_all",
+              "attributes": {
+                "iconOffset": 0, "unknown17": 0, "unknown18": 0, "unknown19": 0,
+                "label": "msg_select_all", "onPush": "Owns::cbSelectPush",
+                "onFocusLeft": "Owns::cbSelectLeft", "focusDown": "cmdbtn_deselect_all"
+              }
+            },
+            {
+              "kind": "button",
+              "name": "cmdbtn_deselect_all",
+              "attributes": {
+                "iconOffset": 0, "unknown17": 0, "unknown18": 0, "unknown19": 0,
+                "label": "msg_deselect_all", "onPush": "Owns::cbSelectPush",
+                "onFocusLeft": "Owns::cbSelectLeft", "focusUp": "cmdbtn_select_all",
+                "focusDown": "cmdbtn_decide_src"
+              }
+            },
+            {
+              "kind": "button",
+              "name": "cmdbtn_decide_src",
+              "attributes": {
+                "iconOffset": 0, "unknown17": 0, "unknown18": 0, "unknown19": 0,
+                "label": "msg_fix", "onPush": "Owns::cbSelectPush",
+                "onFocusLeft": "Owns::cbSelectLeft", "focusUp": "cmdbtn_deselect_all"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "text",
+          "name": "text_info",
+          "attributes": {
+            "depth": 1.0, "iconOffset": "0x300000", "unknown17": "0x1d0", "unknown18": "0x1d2",
+            "unknownInt20": "0x0", "unknownInt21": "0x0", "unknown22": "0x0",
+            "unknownInt27": "0x1", "size": 10.0, "unknown55": "0xffffffff",
+            "unknownInt56": "0x10014"
+          }
+        },
+        {"kind": "text", "name": "text_select_num"},
+        {
+          "kind": "text",
+          "name": "text_select_data_size",
+          "attributes": {
+            "posY": -0.8, "iconOffset": "0x0", "unknownInt27": "0x1", "unknown55": "0xffffffff"
+          }
+        },
+        {"kind": "text", "name": "text_single_title", "attributes": {"posY": -0.75}},
+        {
+          "kind": "text",
+          "name": "text_single_create_date",
+          "attributes": {
+            "posY": -0.8, "iconOffset": "0x0", "unknownInt27": "0x1", "unknown55": "0xffffffff"
+          }
+        },
+        {
+          "kind": "text",
+          "name": "text_single_data_size",
+          "attributes": {
+            "posY": -1.8, "iconOffset": "0x0", "unknownInt27": "0x1", "unknown55": "0xffffffff"
+          }
+        },
+        {
+          "kind": "text",
+          "name": "text_select_info",
+          "attributes": {
+            "depth": 1.0, "iconOffset": "0x420000", "unknown17": "0xd07", "unknown18": "0xd08",
+            "unknownInt20": "0x0", "unknownInt21": "0x0", "unknown22": "0x0",
+            "unknownInt27": "0x1000001", "size": 10.0, "unknown55": "0xffffffff",
+            "unknownInt56": "0x10014"
+          }
+        },
+        {
+          "kind": "text",
+          "name": "text_select_size",
+          "attributes": {
+            "depth": 1.0, "iconOffset": "0x420000", "unknown17": "0xd09", "unknown18": "0xd0a",
+            "unknownInt20": "0x0", "unknownInt21": "0x0", "unknown22": "0x0",
+            "unknownInt27": "0x1000001", "size": 10.0, "unknown55": "0xffffffff",
+            "unknownInt56": "0x10014"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "page",
+      "name": "owns_frame"
+    },
+    {
+      "kind": "page",
+      "name": "owns_conflict",
+      "attributes": {"onCancel": "Owns::cbConflictCancel"},
+      "children": [
+        {
+          "kind": "plane",
+          "name": "plane_cnf_cmdbtn",
+          "attributes": {"iconOffset": 0, "unknown17": "0xac", "unknown18": 0, "unknown19": 0},
+          "children": [
+            {
+              "kind": "button",
+              "name": "cmdbtn_overwrite",
+              "attributes": {
+                "iconOffset": 0, "unknown17": 0, "unknown18": 0, "unknown19": 0,
+                "label": "msg_overwrite_save", "onPush": "Owns::cbConflictPush",
+                "onFocusIn": "Owns::cbConflictFocusIn", "onFocusOut": "Owns::cbConflictFocusOut",
+                "focusDown": "cmdbtn_nosave", "unknownInt47": "0xffffffff"
+              }
+            },
+            {
+              "kind": "button",
+              "name": "cmdbtn_nosave",
+              "attributes": {
+                "iconOffset": 0, "unknown17": 0, "unknown18": 0, "unknown19": 0,
+                "label": "msg_save_no", "onPush": "Owns::cbConflictPush",
+                "onFocusIn": "Owns::cbConflictFocusIn", "onFocusOut": "Owns::cbConflictFocusOut",
+                "focusUp": {"event": "Owns::cbConflictFocusUp"},
+                "focusDown": {"event": "Owns::cbConflictFocusDown"},
+                "unknownInt47": "0xffffffff"
+              }
+            },
+            {
+              "kind": "button",
+              "name": "cmdbtn_chk_applyall",
+              "attributes": {
+                "iconOffset": 0, "unknown17": 0, "unknown18": 0, "unknown19": 0,
+                "label": "msg_apply_all", "onPush": "Owns::cbConflictPush",
+                "onFocusIn": "Owns::cbConflictFocusIn", "onFocusOut": "Owns::cbConflictFocusOut",
+                "focusUp": "cmdbtn_nosave", "unknownInt47": "0xffffffff"
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }

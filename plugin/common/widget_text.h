@@ -4,6 +4,8 @@
 #ifndef OWNS_WIDGET_TEXT_H
 #define OWNS_WIDGET_TEXT_H
 
+#include "vsh_types.h"
+
 // The most units widget_set_text passes on; more are left out.
 #define WIDGET_TEXT_UNITS 128
 
@@ -19,5 +21,14 @@ void widget_set_text(void *widget, int part, const unsigned short *text);
  * @return 0 when the heap had no room, and the part is unchanged
  */
 int widget_set_utf8(void *widget, int part, const char *text);
+
+/** Takes a text as paf's setters take one: an object, a part and the string, which it copies. */
+typedef void (*wstring_setter)(void *object, int part, const vsh_wstring *text);
+
+/**
+ * Hands a UTF-8 text of any length to a setter as a VSH std::wstring, converted on the VSH's heap.
+ * @return 0 when the heap had no room, and the setter was not called
+ */
+int wstring_set_utf8(wstring_setter set, void *object, int part, const char *text);
 
 #endif

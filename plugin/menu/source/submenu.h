@@ -18,7 +18,13 @@
 /** The open menu's current level: 0 for the first, else a submenu's. */
 uint32_t submenu_level(void);
 
-/** The first level's upper-list row the open submenu belongs to: that list's selected row. */
+// No row of a list.
+#define SUBMENU_NO_ROW UINT32_MAX
+
+/**
+ * The first level's upper-list row the open submenu belongs to: that list's selected row;
+ * SUBMENU_NO_ROW when the menu has no such list.
+ */
 uint32_t submenu_parent_row(void);
 
 /**
@@ -36,7 +42,8 @@ uint32_t submenu_selected_row(const void *list);
 void submenu_focus(uint32_t level, int list_type, int row);
 
 /**
- * Opens a section's submenu on the next level, the cursor on the current choice.
+ * Opens a section's submenu on the next level, the cursor on the current choice; nothing opens
+ * for MENU_SECTIONS.
  * @param head the target's, whose shown view gives the current choice
  */
 void submenu_open(int view, enum menu_section section, const menu_head *head);

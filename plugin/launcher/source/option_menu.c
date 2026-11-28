@@ -13,11 +13,13 @@
 #include "paf.h"
 #include "vshcommon.h"
 #include "vtable.h"
+#include "widget_look.h"
 #include "xmb_state.h"
 
-// OptionMenu_Open's arguments, explore_plugin's for its own menu.
+// OptionMenu_Open's arguments, explore_plugin's for its own menu (its parameter block's defaults,
+// 0x4b0a0): the levels size themselves, so the first shrinks beside an open submenu.
 #define OPEN_STYLE 0x4b4
-#define OPEN_SHOW_AT_ONCE 0
+#define OPEN_SIZED_LEVELS 1
 #define OPEN_LAYOUT_METRIC 0
 #define OPEN_LABEL_TYPE 0x100
 #define MENU_LEVEL 0
@@ -28,9 +30,6 @@
 #define LIST_STYLE 0x64
 #define LIST_STYLE_MODE 7
 #define LIST_STYLE_METRIC 0x47d
-// PhMenuList's own SetFocus (vtable +0x130), called with no event and mode 2.
-#define LIST_SET_FOCUS_SLOT 0x130
-#define LIST_FOCUS_MODE 2
 
 /** Styles one of the first level's lists as explore_plugin does right after the open. */
 static void style_list(int list_type)
@@ -56,9 +55,7 @@ static void focus_first_row(void)
         return;
     }
     PhMenuList_SetSelected(list, 0);
-    typedef void (*set_focus)(void *widget, void *event, unsigned int mode);
-    const set_focus focus = (set_focus)virtual_function(list, LIST_SET_FOCUS_SLOT);
-    focus(list, NULL, LIST_FOCUS_MODE);
+    widget_set_focus(list);
 }
 
 int option_menu_open(int view)
@@ -75,7 +72,7 @@ int option_menu_open(int view)
     xmb_state_save();
     // The menu shows on the active view: without this it opens, but is not drawn.
     View_Activate(view);
-    const int result = OptionMenu_Open(view, OWNS_MENU_PAGE, kPlanes, OPEN_STYLE, OPEN_SHOW_AT_ONCE,
+    const int result = OptionMenu_Open(view, OWNS_MENU_PAGE, kPlanes, OPEN_STYLE, OPEN_SIZED_LEVELS,
                                        OPEN_LAYOUT_METRIC, OPEN_LABEL_TYPE,
                                        sizeof kPlanes / sizeof kPlanes[0], NULL);
     owns_log_value("option menu opened", (uint32_t)result);
@@ -86,9 +83,9 @@ int option_menu_open(int view)
     // Upper, then lower, in explore_plugin's order.
     style_list(UPPER_LIST);
     style_list(LOWER_LIST);
-    // The row's actions below, the list's sections above, as explore_plugin sets both (0x5e694).
-    OptionMenu_SetItemNum(menu_action_count(head.kind), LOWER_LIST, 0);
-    OptionMenu_SetItemNum(menu_section_count(head.place), UPPER_LIST, 0);
+    // Both lists' rows, as explore_plugin sets them (0x5e694).
+    OptionMenu_SetItemNum(menu_row_count(&head, MENU_LIST_LOWER), LOWER_LIST, 0);
+    OptionMenu_SetItemNum(menu_row_count(&head, MENU_LIST_UPPER), UPPER_LIST, 0);
     focus_first_row();
     return 1;
 }

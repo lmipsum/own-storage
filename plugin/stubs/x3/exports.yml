@@ -1,0 +1,10 @@
+# The VSH's x3 library, whose core interface the database's interface is got with (save_query.h);
+# the NIDs are the system's, their names as webMAN-MOD's vsh/x3.h lists them (GPL-3.0).
+library: x3
+module: x3
+archive_name: x3
+version: 1
+exports:
+  - name: xCore_GetInterface
+    nid: '0x16fa740a'
+    signature: 'const void *xCore_GetInterface(void);'

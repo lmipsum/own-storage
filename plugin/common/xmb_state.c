@@ -3,6 +3,11 @@
 // active page node (+0x180); PageActivate(node) sets that node and focuses the page's widget.
 // Neither focuses the XMB's list inside the page, which explore_plugin does itself; its own
 // Menu::open saves and restores the active page node the same way.
+//
+// The list's other rows' labels go as the input goes, but they stay when explore_plugin is still
+// fading them in after opening a folder (measured). So their alpha is set as the input goes,
+// which wins over that fade, and set back as the input returns, as explore_plugin's own focus code
+// does (PhXmList::SetOtherLabelAlpha(1, 300 ms) at its 0x17eabc); the list's focus in does not.
 #include "xmb_state.h"
 
 #include <cell/fs/cell_fs_file_api.h>
@@ -18,6 +23,12 @@
 
 // PhWidget::SetFocus's mode, as explore_plugin focuses its lists.
 #define FOCUS_MODE 2
+// The other rows' label alpha while the input is away, and back; with explore_plugin's times for
+// its menu's open (0x4a254) and its focus code's labels.
+#define OTHER_LABELS_HIDDEN 0.0f
+#define OTHER_LABELS_SHOWN 1.0f
+#define OTHER_LABELS_HIDE_MILLISECONDS 200.0f
+#define OTHER_LABELS_SHOW_MILLISECONDS 300.0f
 #define VIEW_ACTIVE_PAGE 0x180
 // The file's words, each as hex and a space: explore_plugin's view, its active page node, its
 // focused list.
@@ -62,10 +73,16 @@ void xmb_state_save(void)
         cellFsUnlink(OWNS_XMB_STATE);
         return;
     }
+    void *list = xmb_focused_list();
+    if (list != NULL)
+    {
+        PhXmList_SetOtherLabelAlpha(list, OTHER_LABELS_HIDDEN, OTHER_LABELS_HIDE_MILLISECONDS,
+                                    0.0f);
+    }
     const uint32_t words[STATE_WORDS] = {
         (uint32_t)explore,
         object_word((const void *)(uintptr_t)explore, VIEW_ACTIVE_PAGE),
-        (uint32_t)(uintptr_t)xmb_focused_list(),
+        (uint32_t)(uintptr_t)list,
     };
     char text[STATE_BYTES + 1];
     size_t length = 0;
@@ -86,17 +103,12 @@ void xmb_state_save(void)
 /** The saved list, if it is still one of explore_plugin's lists; a gone list is not touched. */
 static void *current_list(uint32_t saved)
 {
-    void *lists[XMB_LISTS_MAX];
-    const int count = xmb_lists(lists, XMB_LISTS_MAX);
-    for (int i = 0; i < count; ++i)
+    void *list = xmb_list_if_open(saved);
+    if (list == NULL)
     {
-        if ((uint32_t)(uintptr_t)lists[i] == saved)
-        {
-            return lists[i];
-        }
+        owns_log_value("saved list gone", saved);
     }
-    owns_log_value("saved list gone", saved);
-    return NULL;
+    return list;
 }
 
 void xmb_state_restore(void)
@@ -119,6 +131,8 @@ void xmb_state_restore(void)
         if (list != NULL)
         {
             PhWidget_SetFocus(list, NULL, FOCUS_MODE);
+            PhXmList_SetOtherLabelAlpha(list, OTHER_LABELS_SHOWN, OTHER_LABELS_SHOW_MILLISECONDS,
+                                        0.0f);
         }
         owns_log_value("explore list focused", (uint32_t)(uintptr_t)list);
         return;

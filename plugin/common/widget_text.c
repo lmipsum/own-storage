@@ -11,10 +11,11 @@
 
 #define SET_TEXT_SLOT 0x118
 
-/** Sets the part from units that are NUL-ended at length. */
-static void set_units(void *widget, int part, unsigned short *units, uint32_t length)
+/** Hands units that are NUL-ended at length to a setter, as a string of their own. */
+static void set_units(wstring_setter set, void *object, int part, unsigned short *units,
+                      uint32_t length)
 {
-    // SetText copies the string, so a longer text may point at the caller's buffer as its heap.
+    // The setters copy the string, so a longer text may point at the caller's buffer as its heap.
     vsh_wstring text = {0, {{0}}, length, VSH_WSTRING_IN_PLACE};
     if (length <= VSH_WSTRING_IN_PLACE)
     {
@@ -28,8 +29,14 @@ static void set_units(void *widget, int part, unsigned short *units, uint32_t le
         text.data.heap = units;
         text.capacity = length;
     }
+    set(object, part, &text);
+}
+
+/** A widget's SetText. */
+static void set_widget_text(void *widget, int part, const vsh_wstring *text)
+{
     typedef int (*set_text)(void *widget, const vsh_wstring *text, int part);
-    ((set_text)virtual_function(widget, SET_TEXT_SLOT))(widget, &text, part);
+    ((set_text)virtual_function(widget, SET_TEXT_SLOT))(widget, text, part);
 }
 
 void widget_set_text(void *widget, int part, const unsigned short *text)
@@ -41,10 +48,10 @@ void widget_set_text(void *widget, int part, const unsigned short *text)
         units[length] = text[length];
     }
     units[length] = 0;
-    set_units(widget, part, units, length);
+    set_units(set_widget_text, widget, part, units, length);
 }
 
-int widget_set_utf8(void *widget, int part, const char *text)
+int wstring_set_utf8(wstring_setter set, void *object, int part, const char *text)
 {
     const size_t bytes = owns_text_length(text);
     // A character takes at most as many UTF-16 units as it has UTF-8 bytes.
@@ -60,7 +67,12 @@ int widget_set_utf8(void *widget, int part, const char *text)
         length = utf16_put(units, length, room, utf8_next(text, bytes, &i));
     }
     units[length] = 0;
-    set_units(widget, part, units, (uint32_t)length);
+    set_units(set, object, part, units, (uint32_t)length);
     vsh_delete(units);
     return 1;
+}
+
+int widget_set_utf8(void *widget, int part, const char *text)
+{
+    return wstring_set_utf8(set_widget_text, widget, part, text);
 }

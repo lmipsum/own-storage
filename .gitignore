@@ -7,6 +7,8 @@ build/
 
 # make -C tests output
 tests/run-tests
+tests/plugin-tests
+tests/plugin-src/
 
 # The VSH plugin, which the package job builds into package/USRDIR/plugins
 package/USRDIR/plugins/

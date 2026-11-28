@@ -2,8 +2,9 @@
 // explore_plugin (4.82/4.88) finds its open lists as its command runner does (ELF 0x70a60,
 // 0x4973c, 0x1775c, 0x43848): the category manager M = *(0x2c96ac); its entries run from *(M+4)
 // to *(M+8), 0xc bytes each, the first word an entry object E, the focused one with the byte E+8
-// set; the current category C is the last pointer of E's vector *(E+0x10)..*(E+0x14); C's open
-// lists are the pointers of its vector *(C+0x3c)..*(C+0x40), the deepest last; a list's stored
+// set; the current category C is the last pointer of E's vector *(E+0x10)..*(E+0x14), each open
+// folder level a category of its own, the one above it the pointer before; C's open lists are the
+// pointers of its vector *(C+0x3c)..*(C+0x40), the deepest last; a list's stored
 // query Q is *(list+0x20) (0x49214). Q's URL is the text [*(Q+0x0c), *(Q+0x10)), in place at
 // Q+0x30 when short, else on the heap.
 //
@@ -15,16 +16,14 @@
 #include <stddef.h>
 #include <sys/systime.h>
 
+#include "explore_command.h"
+#include "heap_address.h"
 #include "owns_log.h"
 #include "paf.h"
 
-#define EXPLORE_INTERFACE 1
 #define DISPLAY_TABLE_ENTRY 1
-#define EXEC_COMMAND_ENTRY 6
 #define DISPLAY_TABLE_ELF 0x27ae88u
 #define CATEGORY_MANAGER_ELF 0x2c96acu
-#define HEAP_START 0x20000000u
-#define HEAP_END 0x30000000u
 #define MANAGER_ENTRIES 4
 #define MANAGER_ENTRY_BYTES 0xc
 #define ENTRY_FOCUSED 8
@@ -70,24 +69,16 @@ static uint8_t byte_at(uint32_t address)
     return *(const volatile uint8_t *)(uintptr_t)address;
 }
 
-/** Whether an object's address is an aligned one in the VSH's heap. */
+/** Whether an object's address is an aligned one in the VSH's heap, with room behind it. */
 static int in_heap(uint32_t address)
 {
-    return address >= HEAP_START && address < HEAP_END - EXPLORE_URL_MAX && (address & 3) == 0;
-}
-
-/** explore_plugin's interface 1; NULL when it is not loaded. */
-static const void *const *explore_interface(void)
-{
-    const int explore = View_Find("explore_plugin");
-    return explore != 0 ? (const void *const *)plugin_GetInterface(explore, EXPLORE_INTERFACE)
-                        : NULL;
+    return heap_address_valid(address, EXPLORE_URL_MAX);
 }
 
 /** The difference between where explore_plugin's data is and its ELF's; 0 when not as traced. */
 static uint32_t data_delta(void)
 {
-    const void *const *entries = explore_interface();
+    const void *const *entries = explore_interface(EXPLORE_INTERFACE);
     const function_descriptor *getter =
         entries != NULL ? (const function_descriptor *)entries[DISPLAY_TABLE_ENTRY] : NULL;
     if (getter == NULL)
@@ -129,7 +120,11 @@ static int heap_vector(uint32_t at, uint32_t element, uint32_t *begin)
     return (int)((end - *begin) / element);
 }
 
-int explore_query_lists(uint32_t *lists, int room)
+/**
+ * The open lists of one of the focused entry's categories, as explore_query_lists returns them.
+ * @param from_end 0 for the current category, 1 for the one before it, and so on
+ */
+static int category_lists(int from_end, uint32_t *lists, int room)
 {
     const uint32_t delta = data_delta();
     const uint32_t manager = delta != 0 ? word_at(CATEGORY_MANAGER_ELF + delta) : 0;
@@ -150,7 +145,9 @@ int explore_query_lists(uint32_t *lists, int room)
     const int category_count =
         focused != 0 ? heap_vector(focused + ENTRY_CATEGORIES, 4, &categories) : -1;
     const uint32_t category =
-        category_count > 0 ? word_at(categories + 4 * (uint32_t)(category_count - 1)) : 0;
+        category_count > from_end
+            ? word_at(categories + 4 * (uint32_t)(category_count - 1 - from_end))
+            : 0;
     uint32_t vector = 0;
     const int count = in_heap(category) ? heap_vector(category + CATEGORY_LISTS, 4, &vector) : -1;
     if (count < 0 || count > room)
@@ -165,8 +162,19 @@ int explore_query_lists(uint32_t *lists, int room)
             return -1;
         }
     }
-    owns_log_value("open lists", (uint32_t)count);
     return count;
+}
+
+int explore_query_lists(uint32_t *lists, int room)
+{
+    return category_lists(0, lists, room);
+}
+
+uint32_t explore_query_parent_list(void)
+{
+    uint32_t lists[EXPLORE_LISTS_MAX];
+    const int count = category_lists(1, lists, EXPLORE_LISTS_MAX);
+    return count > 0 ? lists[count - 1] : 0;
 }
 
 int explore_query_list_url(uint32_t list, explore_url *url)
@@ -178,8 +186,8 @@ int explore_query_list_url(uint32_t list, explore_url *url)
     }
     const uint32_t begin = word_at(query + QUERY_URL_BEGIN);
     const uint32_t end = word_at(query + QUERY_URL_END);
-    const int placed = begin == query + QUERY_URL_IN_PLACE ||
-                       (begin >= HEAP_START && begin < HEAP_END - EXPLORE_URL_MAX);
+    const int placed =
+        begin == query + QUERY_URL_IN_PLACE || heap_range_valid(begin, EXPLORE_URL_MAX);
     if (!placed || end <= begin || end - begin >= EXPLORE_URL_MAX)
     {
         return 0;
@@ -212,15 +220,6 @@ void explore_url_copy(const explore_url *url, char *text)
         text[i] = (char)byte_at(url->address + i);
     }
     text[i] = '\0';
-}
-
-int explore_command(const char *command)
-{
-    typedef int (*exec_command)(const char *command, void *callback, int argument);
-    const void *const *entries = explore_interface();
-    const exec_command exec =
-        entries != NULL ? (exec_command)entries[EXEC_COMMAND_ENTRY] : (exec_command)NULL;
-    return exec != NULL && exec(command, NULL, 0) != 0;
 }
 
 int explore_command_wait(const char *command)

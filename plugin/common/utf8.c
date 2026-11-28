@@ -105,3 +105,22 @@ unsigned int utf16_next(const unsigned short *units, size_t count, size_t *index
     }
     return code;
 }
+
+size_t utf8_from_utf16(const unsigned short *units, char *text, size_t room)
+{
+    size_t count = 0;
+    while (units[count] != 0)
+    {
+        ++count;
+    }
+    size_t length = 0;
+    if (room > 0)
+    {
+        text[0] = '\0';
+    }
+    for (size_t at = 0; at < count;)
+    {
+        length = utf8_put(text, length, room, utf16_next(units, count, &at));
+    }
+    return length;
+}

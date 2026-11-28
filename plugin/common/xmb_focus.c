@@ -1,33 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // paf's widgets, as the 4.82/4.88 vsh.self uses them: a PhWidget's vtable +0x11c is
-// GetText(wstring &, part), which explore_plugin calls on XMB items with parts 4, 5 and 6. A
-// PhXmList keeps its item count at +0x290 and its focused item at +0x29c.
+// GetText(wstring &, part), which explore_plugin calls on XMB items with parts 4, 5 and 6.
 #include "xmb_focus.h"
-
-#include <stdint.h>
 
 #include "paf.h"
 #include "utf8.h"
 #include "vsh_types.h"
 #include "vtable.h"
-#include "xmb_list.h"
 
 #define WIDGET_GET_TEXT_SLOT 0x11c
-#define XMLIST_ITEM_COUNT 0x290
-#define XMLIST_FOCUSED_ITEM 0x29c
-
-void *xmb_focused_item(void)
-{
-    void *list = xmb_focused_list();
-    if (list == NULL)
-    {
-        return NULL;
-    }
-    const int32_t count = (int32_t)object_word(list, XMLIST_ITEM_COUNT);
-    const int32_t index = (int32_t)object_word(list, XMLIST_FOCUSED_ITEM);
-    // Read while explore_plugin may change the list: an index past its items is no item.
-    return index >= 0 && index < count ? PhXmList_GetItemWidget(list, (int)index) : NULL;
-}
 
 size_t xmb_item_text(void *item, int part, char *text, size_t room)
 {
