@@ -4,12 +4,15 @@
 #include "TestCloud.h"
 #include "TestConsole.h"
 
+#include "app/CancelHintRequest.h"
 #include "app/CloudSaveText.h"
 #include "app/LauncherSetup.h"
 #include "app/Notice.h"
 #include "app/SaveRegisterRequest.h"
 #include "app/XmbLists.h"
 #include "app/XmbPick.h"
+#include "drive/TrashAnswer.h"
+#include "net/HttpStatus.h"
 #include "sync/Clock.h"
 #include "sync/CloudSaves.h"
 #include "sync/GameName.h"
@@ -30,6 +33,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <ctime>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -138,6 +142,9 @@ void PutSaves(TestConsole &console)
     console.Put("/dev_hdd0/savedata/vmc/CARD1.VM2", "card", kWritten);
 }
 
+/** A user of a console whose ids could be read, whom saves are made to belong to. */
+const SaveTarget kHere{TestOwner(2, 'b', ""), std::string(kIdpsSize, '\x22')};
+
 /** What the first sync of PutSaves() leaves in the Own Storage folder. */
 const char kFirstSyncTree[] = "BLES00001-SAVE.tar\n"
                               "BLUS00002-AUTO.tar\n";
@@ -232,8 +239,8 @@ struct Browsing
 {
     Browsing(Setup &setup, TestConsole &on)
         : state(on.Scratch() + "/state.json", on.Scratch() + "/state.backup"),
-          browser(setup.cloud, state, on, setup.registry, setup.display, setup.rootId, kSavedata,
-                  kOwnSave, on.Scratch(), setup.target)
+          browser(setup.cloud, state, on, setup.registry, setup.rootId, kSavedata, kOwnSave,
+                  on.Scratch(), setup.target)
     {
         state.Load();
         browser.Refresh();
@@ -898,39 +905,38 @@ TEST(BrowserTellsHowEachSaveIsOnTheConsole)
     CHECK(Browsing(setup, setup.console).browser.Status("BLES00001-SAVE") == SaveStatus::Different);
 }
 
-TEST(BrowserLoadsAMissingSaveWithoutAsking)
+TEST(BrowserCopiesAMissingSaveToTheUserWithoutAsking)
 {
     Setup setup;
     PutSaves(setup.console);
     setup.Run();
     TestConsole other;
     other.MakeDirectories(kSavedata);
+    setup.target = &kHere;
     Browsing browsing(setup, other);
-    CHECK(browsing.browser.Load("BLES00001-SAVE") == LoadResult::Loaded);
+    const CopyPlace own{kSavedata, nullptr, &setup.registry, false};
+    CHECK(browsing.browser.Copy("BLES00001-SAVE", own) == Copied::Done);
     CHECK(setup.display.questions.empty());
     CHECK_EQUAL(std::string("data-1"), other.Content(std::string(kSave) + "/DATA.BIN"));
-    // What was downloaded is the base, as after a sync.
+    // What was copied is the base, as after a sync.
     const SaveBase *base = browsing.state.Find("BLES00001-SAVE");
     CHECK(base != nullptr && base->fileId == setup.ArchiveId("BLES00001-SAVE") &&
           !base->downloading);
-    CHECK(browsing.browser.Load("BLES00001-SAVE") == LoadResult::AlreadyThere);
+    CHECK(browsing.browser.Copy("BLES00001-SAVE", own) == Copied::Exists);
 }
 
-TEST(BrowserAsksBeforeItReplacesADifferentSave)
+TEST(BrowserNeverCopiesOverASaveOfTheSameName)
 {
     Setup setup;
     PutSaves(setup.console);
     setup.Run();
     setup.console.Put(std::string(kSave) + "/DATA.BIN", "played here", kChanged);
     Browsing browsing(setup, setup.console);
-    setup.display.answers = {Answer::No, Answer::Yes};
-    CHECK(browsing.browser.Load("BLES00001-SAVE") == LoadResult::Kept);
+    CHECK(browsing.browser.Copy("BLES00001-SAVE", CopyPlace{kSavedata, nullptr, &setup.registry,
+                                                            false}) == Copied::Exists);
     CHECK_EQUAL(std::string("played here"),
                 setup.console.Content(std::string(kSave) + "/DATA.BIN"));
-    CHECK(browsing.browser.Load("BLES00001-SAVE") == LoadResult::Loaded);
-    CHECK_EQUAL(std::string("data-1"), setup.console.Content(std::string(kSave) + "/DATA.BIN"));
-    CHECK_EQUAL(std::size_t(2), setup.display.questions.size());
-    CHECK_EQUAL(std::size_t(0), setup.display.Question(0).find("Game One (BLES00001):\n"));
+    CHECK(setup.display.questions.empty());
 }
 
 TEST(SyncRegistersTheFoldersItDownloaded)
@@ -959,25 +965,43 @@ TEST(SyncRegistersNoFolderOfAFailedDownload)
     CHECK(setup.registry.folders.empty());
 }
 
-TEST(BrowserRegistersOnlyTheSaveItLoaded)
+TEST(BrowserRegistersOnlyTheSaveItCopied)
 {
     Setup setup;
     PutSaves(setup.console);
     setup.Run();
-    setup.console.Put(std::string(kSave) + "/DATA.BIN", "played here", kChanged);
-    Browsing browsing(setup, setup.console);
-    setup.display.answers = {Answer::No, Answer::Yes};
-    CHECK(browsing.browser.Load("BLES00001-SAVE") == LoadResult::Kept);
-    CHECK(setup.registry.folders.empty());
-    CHECK(browsing.browser.Load("BLES00001-SAVE") == LoadResult::Loaded);
-    CHECK(browsing.browser.Load("BLES00001-SAVE") == LoadResult::AlreadyThere);
-    CHECK(setup.registry.folders == std::vector<std::string>{kSave});
-
     TestConsole other;
     other.MakeDirectories(kSavedata);
-    setup.cloud.DamageDownloads(true);
-    CHECK(Browsing(setup, other).browser.Load("BLES00001-SAVE") == LoadResult::Failed);
+    setup.target = &kHere;
+    Browsing browsing(setup, other);
+    const CopyPlace own{kSavedata, nullptr, &setup.registry, false};
+    CHECK(browsing.browser.Copy("BLES00001-SAVE", own) == Copied::Done);
+    CHECK(browsing.browser.Copy("BLES00001-SAVE", own) == Copied::Exists);
     CHECK(setup.registry.folders == std::vector<std::string>{kSave});
+
+    TestConsole third;
+    third.MakeDirectories(kSavedata);
+    setup.cloud.DamageDownloads(true);
+    CHECK(Browsing(setup, third).browser.Copy("BLES00001-SAVE", own) == Copied::Failed);
+    CHECK(setup.registry.folders == std::vector<std::string>{kSave});
+}
+
+TEST(CancelHintIsAskedForWithAFileThatTheWithdrawTakesAway)
+{
+    TestConsole console;
+    console.MakeDirectories("/dev_hdd0/tmp");
+    const std::string requestFile = "/dev_hdd0/tmp/owns_cancel_hint";
+    CancelHintRequest hint(console, requestFile);
+    hint.Ask();
+    CHECK(console.Exists(requestFile));
+    // Asked again as the bar shows again, it stays one ask.
+    hint.Ask();
+    CHECK_EQUAL(std::string(), console.Content(requestFile));
+    hint.Withdraw();
+    CHECK(!console.Exists(requestFile));
+    // Nothing to take back is no failure.
+    hint.Withdraw();
+    CHECK(!console.Exists(requestFile));
 }
 
 TEST(RegisterRequestAddsALinePerFolder)
@@ -1050,8 +1074,7 @@ TEST(XmbListsTheSavesWithTheirIcons)
         const XmbSave &withIcon = games[1].saves[0];
         CHECK_EQUAL(std::string("Game One"), withIcon.title);
         // The game's ID is on its folder's row, not the save's.
-        CHECK_EQUAL(0u, withIcon.info.find("BLES00001-SAVE\n"));
-        CHECK(withIcon.info.find("BLES00001 |") == std::string::npos);
+        CHECK(withIcon.info.find("BLES00001") == std::string::npos);
         CHECK(withIcon.downloaded);
         CHECK_EQUAL(std::string(kSave) + "/ICON0.PNG", withIcon.icon);
         // Without a subtitle of its own the save goes by its folder's name.
@@ -1059,8 +1082,7 @@ TEST(XmbListsTheSavesWithTheirIcons)
         CHECK_EQUAL(std::string("BLES00001-SAVE"), withIcon.subtitle);
         CHECK_EQUAL(ShownTime(cloudSave.modified, kXmbDates), withIcon.updated);
         CHECK_EQUAL(ShownSize(cloudSave.size), withIcon.size);
-        CHECK_EQUAL(withIcon.subtitle + "\n" + withIcon.updated + "   " + withIcon.size,
-                    withIcon.info);
+        CHECK_EQUAL(withIcon.updated + "  " + withIcon.size, withIcon.info);
         CHECK_EQUAL(cloudSave.modified, withIcon.modified);
         CHECK_EQUAL(std::string("BLES00001"), withIcon.titleId);
     }
@@ -1076,13 +1098,98 @@ TEST(XmbListsTheSavesWithTheirIcons)
           games[1].saves[0].icon.empty());
 }
 
+TEST(XmbListsCutTheCloudsLongTextsToAParamSfos)
+{
+    Setup setup;
+    setup.cloud.Store(TestCloudItem{"BLES00009-A.tar", setup.rootId, octetMime, MakeTar({})});
+    // A description from elsewhere may be any length; escaped, each of these characters doubles.
+    const std::string subtitle(5000, '\t');
+    const std::string detail(9000, '\\');
+    setup.cloud.SetDescription(setup.ArchiveId("BLES00009-A"), "Game\n" + subtitle + "\n" + detail);
+    setup.console.MakeDirectories(kSavedata);
+    Browsing browsing(setup, setup.console);
+    const std::vector<XmbGame> games =
+        XmbGames(browsing.browser, setup.console, kSavedata, kXmbDates);
+    CHECK(games.size() == 1 && games[0].saves.size() == 1);
+    if (games.size() == 1 && games[0].saves.size() == 1)
+    {
+        CHECK_EQUAL(std::size_t(128), games[0].saves[0].subtitle.size());
+        CHECK_EQUAL(std::size_t(1024), games[0].saves[0].detail.size());
+    }
+    // So every line of the rows' index fits the launcher plugin's line (plugin file_lines.h).
+    const XmbLists lists = MakeXmbLists(kXmbPlace, true, true, "", games, kNewestByTitle);
+    std::istringstream index(ListFile(lists, xmbRowsFile));
+    std::size_t longest = 0;
+    for (std::string line; std::getline(index, line);)
+    {
+        longest = std::max(longest, line.size());
+    }
+    CHECK(longest > 2 * 1024 && longest < 4095);
+}
+
+TEST(XmbListsKeepEveryIndexAndSelectionLineWithinThePluginsLine)
+{
+    // Texts from elsewhere of any length, each character one the index or XML escapes.
+    const char backslash = 0x5c;
+    const std::string longest(6000, backslash);
+    const std::string quotes(6000, '"');
+    XmbSave odd = ListedSave("BLES00001-" + std::string(5000, 'A'), longest, longest, false);
+    odd.info = longest;
+    odd.updated = longest;
+    odd.size = longest;
+    odd.detail = longest;
+    XmbSave valid = ListedSave("BLES00001-SAVE", quotes, quotes, false);
+    valid.detail = longest;
+    const std::vector<XmbGame> games{XmbGame{longest, "BLES00001", {odd, valid}}};
+    const XmbLists lists = MakeXmbLists(kXmbPlace, true, true, "", games, kNewestByTitle);
+    std::size_t longestLine = 0;
+    for (const auto &listed : lists.files)
+    {
+        if (listed.name != xmbRowsFile && listed.name.compare(0, 12, "owns_select_") != 0)
+        {
+            continue;
+        }
+        std::istringstream lines(listed.content);
+        for (std::string line; std::getline(lines, line);)
+        {
+            longestLine = std::max(longestLine, line.size());
+        }
+    }
+    CHECK(longestLine > 3000 && longestLine < 4095);
+    // The XMB's own row and the index's record of it keep the same title and description, by
+    // which the launcher plugin finds the row.
+    const std::string saves = ListFile(lists, xmbGamesFile);
+    const std::string index = ListFile(lists, xmbRowsFile);
+    // The game's title: 128 backslashes on the XMB, escaped to 256 in the index.
+    CHECK(saves.find("<String>" + std::string(128, backslash) + "</String>") != std::string::npos);
+    const std::string tab(1, '\t');
+    CHECK(index.find(tab + std::string(256, backslash) + tab) != std::string::npos);
+    // The longest field, the detail, keeps 1024 bytes, escaped to 2048.
+    CHECK(index.find(std::string(2048, backslash)) != std::string::npos);
+    CHECK(index.find(std::string(2049, backslash)) == std::string::npos);
+}
+
+TEST(CopyProtectionIsReadFromTheSaveAttributes)
+{
+    const SaveOwner owner = TestOwner(1, 'a', "0123456789abcdef");
+    CHECK(ReadSfoCopyProtected(MakeSfo(SaveTexts{"Game", "Sub", ""}, owner, 1)));
+    CHECK(ReadSfoCopyProtected(MakeSfo(SaveTexts{"Game", "Sub", ""}, owner, 0x21)));
+    CHECK(!ReadSfoCopyProtected(MakeSfo(SaveTexts{"Game", "Sub", ""}, owner, 0x20)));
+    // No attributes, or no PARAM.SFO at all.
+    CHECK(!ReadSfoCopyProtected(MakeSfo(SaveTexts{"Game", "Sub", ""}, owner)));
+    CHECK(!ReadSfoCopyProtected(std::string()));
+    CHECK(!ReadSfoCopyProtected(std::string("not a PARAM.SFO at all, just some text")));
+}
+
 TEST(XmbListsRowsThatStartTheAppThroughTheLauncher)
 {
     const XmbLists signedOut = MakeXmbLists(kXmbPlace, false, true, "", {}, kNewestByTitle);
     const std::string signedOutMenu = ListFile(signedOut, xmbMenuFile);
     CHECK(signedOutMenu.find("<String>msg_signin</String>") != std::string::npos);
     CHECK(signedOutMenu.find("msg_sync_with_server") == std::string::npos);
-    CHECK(signedOutMenu.find("msg_online_storage") == std::string::npos);
+    CHECK(signedOutMenu.find("Cloud Storage") == std::string::npos);
+    // Signed out, the app's folder row tells no account.
+    CHECK(ListFile(signedOut, xmbFolderFile).find("<Pair key=\"info") == std::string::npos);
     CHECK(ListFile(signedOut, xmbRowsFile).empty());
     const XmbSave inCloud =
         ListedSave("BLES00001-SAVE", "Game One (BLES00001)", "Chapter \"3\" & more", false);
@@ -1091,7 +1198,7 @@ TEST(XmbListsRowsThatStartTheAppThroughTheLauncher)
     const XmbLists lists = MakeXmbLists(kXmbPlace, true, true, "3.2 GB / 15 GB",
                                         {XmbGame{"Game One", "BLES00001", {inCloud, downloaded}},
                                          XmbGame{"Game Two", "BLUS00002", {other}}},
-                                        kNewestByTitle);
+                                        kNewestByTitle, "Name (m•••l@gmail.com)");
     const std::string folder = ListFile(lists, xmbFolderFile);
     const std::string menu = ListFile(lists, xmbMenuFile);
     const std::string saves = ListFile(lists, xmbSavesFile);
@@ -1110,14 +1217,22 @@ TEST(XmbListsRowsThatStartTheAppThroughTheLauncher)
     CHECK(secondInfo != std::string::npos &&
           menu.find("<Pair key=\"info\">", secondInfo + 1) == std::string::npos);
     CHECK(folder.find("<String>Cloud Save Utility</String>") != std::string::npos);
-    CHECK(folder.find("<Pair key=\"info_rsc\"><String>msg_online_storage_explanation") !=
-          std::string::npos);
+    // Under its title, the signed-in Google account, its address masked.
+    CHECK(folder.find("<Pair key=\"info\"><String>Name (m•••l@gmail.com)"
+                      "</String>") != std::string::npos);
     // The rows show the system's icons.
     CHECK(menu.find("<String>tex_loading_icon</String>") != std::string::npos);
     CHECK(menu.find("<String>item_tex_usb_connection</String>") != std::string::npos);
     CHECK(menu.find("<String>tex_Avatar_Default</String>") != std::string::npos);
     // The saves in the cloud come first, sign out last.
-    CHECK(menu.find("msg_online_storage") < menu.find("msg_sync_with_server"));
+    CHECK(menu.find("<String>Cloud Storage</String>") < menu.find("msg_sync_with_server"));
+    // The row that copies the console's saves to the cloud is next to the saves in the cloud; the
+    // launcher plugin takes X on it, so it runs no script.
+    CHECK(menu.find("<String>Cloud Storage</String>") <
+          menu.find("<String>Copy to Cloud Storage</String>"));
+    CHECK(menu.find("Copy to Cloud Storage") < menu.find("msg_sync_with_server"));
+    CHECK(menu.find("msg_copy_plural") == std::string::npos);
+    CHECK(menu.find("owns_upload.bat") == std::string::npos);
     CHECK(menu.find("msg_usb") < menu.find("msg_signout"));
     // The saves in the cloud tell how full the Google storage is.
     CHECK(menu.find("<String>3.2 GB / 15 GB</String>") != std::string::npos);
@@ -1136,27 +1251,25 @@ TEST(XmbListsRowsThatStartTheAppThroughTheLauncher)
     CHECK(games.find("<String>item_tex_ps3util</String>") != std::string::npos);
     // The saves' keys run on from game to game.
     CHECK(games.find("key=\"owns_save_2\"") > games.find("owns_game_1_view"));
-    // The texts are escaped, and the row runs its script, which leaves its action and starts the
-    // app: webMAN does not write files for the XMB in its user mode, but its scripts do.
+    // The texts are escaped. A save's row starts nothing, as its options menu acts on it.
     CHECK(games.find("Chapter &quot;3&quot; &amp; more") != std::string::npos);
-    CHECK(games.find("<String>/play.ps3/dev_hdd0/game/OWNS00001/USRDIR/xmb/owns_save_0.bat"
-                     "</String>") != std::string::npos);
-    bool saveScript = false;
+    CHECK(games.find("/play.ps3") == std::string::npos);
+    // A row that acts runs its script, which leaves its action and starts the app: webMAN does
+    // not write files for the XMB in its user mode, but its scripts do.
+    CHECK(menu.find("<String>/play.ps3/dev_hdd0/game/OWNS00001/USRDIR/xmb/owns_sync.bat"
+                    "</String>") != std::string::npos);
+    bool syncScript = false;
     for (const XmbScript &script : lists.scripts)
     {
-        saveScript =
-            saveScript || (script.key == "owns_save_0" && script.action == "save:BLES00001-SAVE");
+        syncScript = syncScript || (script.key == "owns_sync" && script.action == xmbSync);
+        CHECK(script.key.compare(0, 10, "owns_save_") != 0);
     }
-    CHECK(saveScript);
+    CHECK(syncScript);
     CHECK_EQUAL(std::string("del /dev_hdd0/game/OWNS00001/USRDIR/act.txt\n"
                             "logfile /dev_hdd0/game/OWNS00001/USRDIR/act.txt\n"
                             "log sync\ndel /dev_hdd0/tmp/launch\n"
                             "logfile /dev_hdd0/tmp/launch\nlog launch\n"),
                 XmbScriptText(kXmbPlace, XmbScript{"owns_sync", xmbSync}));
-    const std::string saveScriptText =
-        XmbScriptText(kXmbPlace, XmbScript{"owns_save_0", "save:BLES00001-SAVE"});
-    CHECK(saveScriptText.find("\nlog save:BLES00001-SAVE\n") != std::string::npos);
-    CHECK(saveScriptText.find("\nlogfile /dev_hdd0/tmp/launch\nlog launch\n") != std::string::npos);
 }
 
 namespace
@@ -1224,39 +1337,41 @@ TEST(NoticesTellResultsAndProblemsApart)
                 NotificationLine(Result("The sync was stopped.\nTry again.")));
     CHECK(!Result("Signed in.").problem);
     CHECK(Problem("Cannot reach Google.").problem);
-    CHECK(ShownResult("BLES00001-SAVE", LoadResult::Failed).problem);
     CHECK(ShownResult("BLES00001-SAVE", RemoveResult::Failed).problem);
     CHECK_EQUAL(std::string("{explore_plugin:msg_deleted}"),
                 NotificationLine(ShownResult("BLES00001-SAVE", RemoveResult::Removed)));
 }
 
-TEST(StorageUseReadsInNumbersAlone)
+TEST(FreeSpaceReadsInNumbersAloneAsTheSystemsOnlineStorage)
 {
     const unsigned long long gigabyte = 1024ULL * 1024 * 1024;
-    CHECK_EQUAL(std::string("3.2 GB / 15 GB"), ShownStorageUse(gigabyte * 32 / 10, 15 * gigabyte));
-    CHECK_EQUAL(std::string("850 MB / 15 GB"),
-                ShownStorageUse(850ULL * 1024 * 1024, 15 * gigabyte));
-    CHECK_EQUAL(std::string("1 GB / 2048 GB"), ShownStorageUse(gigabyte, 2048 * gigabyte));
-    // A storage without a limit tells only what it holds.
-    CHECK_EQUAL(std::string("7.5 GB"), ShownStorageUse(gigabyte * 75 / 10, 0));
+    CHECK_EQUAL(std::string("11.8 GB / 15 GB"), ShownFreeSpace(gigabyte * 32 / 10, 15 * gigabyte));
+    CHECK_EQUAL(std::string("850 MB / 1 GB"),
+                ShownFreeSpace(gigabyte - 850ULL * 1024 * 1024, gigabyte));
+    CHECK_EQUAL(std::string("2047 GB / 2048 GB"), ShownFreeSpace(gigabyte, 2048 * gigabyte));
+    // Over its limit: nothing free.
+    CHECK_EQUAL(std::string("0 MB / 15 GB"), ShownFreeSpace(16 * gigabyte, 15 * gigabyte));
+    // A storage without a limit has no free space to tell.
+    CHECK(ShownFreeSpace(gigabyte * 75 / 10, 0).empty());
 }
 
-TEST(XmbSaveOfANameNoConsoleGivesIsOnlyListed)
+TEST(AccountShowsItsNameAndItsAddressWithTheLocalPartHidden)
 {
-    // Such a name, from a file put in the Drive by hand, could add a command to a script.
-    const XmbSave odd = ListedSave("X;reboot", "Odd", "Odd", false);
-    const XmbSave lower = ListedSave("bles00001-save", "Lower", "Lower", false);
-    const XmbLists lists = MakeXmbLists(
-        kXmbPlace, true, true, "", {XmbGame{"Odd", "BLES00001", {odd, lower}}}, kNewestByTitle);
-    const std::string games = ListFile(lists, xmbGamesFile);
-    CHECK(games.find("Odd") != std::string::npos);
-    CHECK(games.find("Lower") != std::string::npos);
-    CHECK(games.find("owns_save_0.bat") == std::string::npos);
-    CHECK(games.find("owns_save_1.bat") == std::string::npos);
-    for (const XmbScript &script : lists.scripts)
-    {
-        CHECK(script.key.compare(0, 10, "owns_save_") != 0);
-    }
+    const std::string dots = "•••";
+    CHECK_EQUAL("m" + dots + "l@gmail.com", MaskedEmail("meszoly.laszlo.mail@gmail.com"));
+    CHECK_EQUAL("a" + dots + "c@x.hu", MaskedEmail("abc@x.hu"));
+    // One or two letters keep their first alone, so that none is left whole.
+    CHECK_EQUAL("a" + dots + "@x.hu", MaskedEmail("ab@x.hu"));
+    CHECK_EQUAL("a" + dots + "@x.hu", MaskedEmail("a@x.hu"));
+    // A letter of more than one byte is kept whole; the domain is never hidden.
+    CHECK_EQUAL("é" + dots + "ü@sub.example.com", MaskedEmail("éva.mü@sub.example.com"));
+    CHECK(MaskedEmail("").empty());
+    CHECK_EQUAL("Mészöly László (m" + dots + "l@gmail.com)",
+                ShownAccount("Mészöly László", "meszoly.l@gmail.com"));
+    // Without a name, the masked address alone; without an address, the name alone.
+    CHECK_EQUAL("m" + dots + "l@gmail.com", ShownAccount("", "meszoly.l@gmail.com"));
+    CHECK_EQUAL(std::string("Name"), ShownAccount("Name", ""));
+    CHECK(ShownAccount("", "").empty());
 }
 
 TEST(XmbListsWithoutWebmanOnlyListTheSaves)
@@ -1268,7 +1383,9 @@ TEST(XmbListsWithoutWebmanOnlyListTheSaves)
     const std::string menu = ListFile(lists, xmbMenuFile);
     CHECK(menu.find("Install webMAN MOD") != std::string::npos);
     CHECK(menu.find("msg_sync_with_server") == std::string::npos);
-    CHECK(menu.find("msg_online_storage") != std::string::npos);
+    CHECK(menu.find("Cloud Storage") != std::string::npos);
+    // The launcher plugin, not webMAN, takes X on the row that copies saves to the cloud.
+    CHECK(menu.find("Copy to Cloud Storage") != std::string::npos);
     CHECK(ListFile(lists, XmbSavesVariant(kNewestByTitle)).find("Game One") != std::string::npos);
     CHECK(ListFile(lists, xmbSavesFile).find("Save") != std::string::npos);
     CHECK(ListFile(lists, xmbSavesFile).find("/play.ps3") == std::string::npos);
@@ -1305,108 +1422,16 @@ TEST(XmbFolderGoesAfterTheSavedDataUtilityOnce)
     CHECK(!AddXmbCategoryEntry(none, entry));
 }
 
-TEST(XmbSaveActionsAreReadFromTheActionFile)
-{
-    XmbSaveAction what = XmbSaveAction::Delete;
-    std::string name;
-    // The row's own choice downloads, as X does in the Saved Data Utility.
-    CHECK(ReadXmbSaveAction("save:BLES00001-SAVE", what, name));
-    CHECK(what == XmbSaveAction::Download && name == "BLES00001-SAVE");
-    CHECK(ReadXmbSaveAction("info:BLES00001-SAVE", what, name));
-    CHECK(what == XmbSaveAction::Information);
-    CHECK(ReadXmbSaveAction("delete:BLES00001-SAVE", what, name));
-    CHECK(what == XmbSaveAction::Delete);
-    CHECK(!ReadXmbSaveAction("delete:", what, name));
-    CHECK(!ReadXmbSaveAction("sync", what, name));
-}
-
-TEST(XmbSaveInformationShowsWhatTheRowHasNoRoomFor)
-{
-    Setup setup;
-    PutSaves(setup.console);
-    setup.console.Put(std::string(kSave) + "/PARAM.SFO",
-                      MakeSfo(SaveTexts{"Game One", "Chapter 3", "Level 12\n"},
-                              TestOwner(1, 'a', "0123456789abcdef")),
-                      kWritten);
-    setup.Run();
-    TestConsole other;
-    other.MakeDirectories(kSavedata);
-    Browsing there(setup, other);
-    CHECK_EQUAL(std::string("Game One (BLES00001):\nChapter 3\n\nLevel 12"),
-                XmbSaveInformation(there.browser, "BLES00001-SAVE"));
-    // Nothing is downloaded, and nothing asked.
-    CHECK(!other.Exists(std::string(kSavedata) + "/BLES00001-SAVE"));
-    CHECK(setup.display.questions.empty());
-    CHECK(XmbSaveInformation(there.browser, "BLES00009-GONE").empty());
-}
-
-TEST(XmbSaveDownloadAsksOnlyToReplaceADifferentCopy)
-{
-    Setup setup;
-    PutSaves(setup.console);
-    setup.Run();
-    TestConsole other;
-    other.MakeDirectories(kSavedata);
-    {
-        // Not on the console: downloaded without a question.
-        Browsing there(setup, other);
-        const Notice downloaded = DownloadXmbSave(there.browser, "BLES00001-SAVE");
-        CHECK_EQUAL(std::string("BLES00001-SAVE is downloaded."), downloaded.text);
-        CHECK(setup.display.questions.empty());
-        // The notification has the system's words for it.
-        CHECK_EQUAL(std::string("{system_plugin:msg_download_complete}"),
-                    NotificationLine(downloaded));
-        // On the console as the cloud has it: only said to be there.
-        CHECK_EQUAL(std::string("BLES00001-SAVE is on this PS3 already."),
-                    DownloadXmbSave(there.browser, "BLES00001-SAVE").text);
-        CHECK(setup.display.questions.empty());
-        CHECK(DownloadXmbSave(there.browser, "BLES00009-GONE").text.find("no longer") !=
-              std::string::npos);
-    }
-    // Different on the console: the replace question.
-    setup.console.Put(std::string(kSave) + "/DATA.BIN", "played here", kChanged);
-    Browsing here(setup, setup.console);
-    setup.display.answers = {Answer::Yes};
-    CHECK_EQUAL(std::string("BLES00001-SAVE is downloaded."),
-                DownloadXmbSave(here.browser, "BLES00001-SAVE").text);
-    CHECK(setup.display.questions.back().find("differs from the cloud's copy") !=
-          std::string::npos);
-}
-
-TEST(XmbSaveDeleteKeepsASaveTheConsoleHasAndAsksNothing)
-{
-    Setup setup;
-    PutSaves(setup.console);
-    setup.Run();
-    {
-        // On the console too: kept, as the next sync would upload it again.
-        Browsing here(setup, setup.console);
-        CHECK(DeleteXmbSave(here.browser, "BLES00001-SAVE").text.find("is on this PS3") !=
-              std::string::npos);
-    }
-    // The user confirmed it on the XMB already.
-    TestConsole other;
-    other.MakeDirectories(kSavedata);
-    Browsing there(setup, other);
-    bool changed = false;
-    CHECK_EQUAL(std::string("BLES00001-SAVE is in the Drive trash now."),
-                DeleteXmbSave(there.browser, "BLES00001-SAVE", &changed).text);
-    CHECK(changed);
-    CHECK(setup.display.questions.empty());
-    CHECK(DeleteXmbSave(there.browser, "BLES00001-SAVE").text.find("no longer") !=
-          std::string::npos);
-}
-
 namespace
 {
-const XmbSort kAllSorts[] = {XmbSort::DateNewest, XmbSort::DateOldest, XmbSort::Title,
-                             XmbSort::Subtitle};
+const XmbSort kAllSorts[] = {XmbSort::DateNewest, XmbSort::Title};
 const XmbGroup kAllGroups[] = {XmbGroup::ByTitle, XmbGroup::All};
 
-/** The keys' numbers of a list file's save rows, in their order, such as "0,2,1". */
-std::string SaveKeyOrder(const std::string &file)
+/** The keys' numbers of the save rows of a class in a text, in their order, such as "0,2,1". */
+std::string SaveKeyOrder(const std::string &file,
+                         const std::string &rowClass = "type:x-xmb/module-action")
 {
-    const std::string row = "<Item class=\"type:x-xmb/module-action\" key=\"owns_save_";
+    const std::string row = "<Item class=\"" + rowClass + "\" key=\"owns_save_";
     std::string order;
     for (std::size_t at = file.find(row); at != std::string::npos; at = file.find(row, at + 1))
     {
@@ -1465,13 +1490,21 @@ std::vector<XmbGame> SortableGames()
 
 TEST(XmbViewIsReadFromTheLettersThePluginWrites)
 {
-    const XmbView oldest = ParseXmbView("ot");
-    CHECK(oldest.sort == XmbSort::DateOldest && oldest.group == XmbGroup::ByTitle);
-    const XmbView subtitle = ParseXmbView("sa\r\n");
-    CHECK(subtitle.sort == XmbSort::Subtitle && subtitle.group == XmbGroup::All);
-    CHECK(ParseXmbView("ta").sort == XmbSort::Title);
-    // Anything else is the view before the user chose one.
-    for (const char *text : {"", "d", "xa", "dx", "dta", "DT"})
+    const XmbView newest = ParseXmbView("dt");
+    CHECK(newest.sort == XmbSort::DateNewest && newest.group == XmbGroup::ByTitle);
+    const XmbView title = ParseXmbView("ta\r\n");
+    CHECK(title.sort == XmbSort::Title && title.group == XmbGroup::All);
+    // A sort no longer offered, as an older launcher plugin kept it, is newest first; the group
+    // stays.
+    for (const char *text : {"oa", "sa", "xa"})
+    {
+        const XmbView view = ParseXmbView(text);
+        CHECK(view.sort == XmbSort::DateNewest && view.group == XmbGroup::All);
+    }
+    const XmbView noGroup = ParseXmbView("tx");
+    CHECK(noGroup.sort == XmbSort::Title && noGroup.group == XmbGroup::ByTitle);
+    // A text of no letter known, or not of two, is the view before the user chose one.
+    for (const char *text : {"", "d", "dta", "DT"})
     {
         const XmbView view = ParseXmbView(text);
         CHECK(view.sort == XmbSort::DateNewest && view.group == XmbGroup::ByTitle);
@@ -1483,7 +1516,7 @@ TEST(XmbVariantsAreAsLongAsTheListsOwnFilesAndAllWritten)
     CHECK_EQUAL(std::string("owns_m_ta.xml"),
                 XmbMenuVariant(XmbView{XmbSort::Title, XmbGroup::All}));
     CHECK_EQUAL(std::string("owns_sa_dt.xml"), XmbSavesVariant(kNewestByTitle));
-    CHECK_EQUAL(std::string("owns_ga_st.xml"), XmbGamesVariant(XmbSort::Subtitle));
+    CHECK_EQUAL(std::string("owns_ga_tt.xml"), XmbGamesVariant(XmbSort::Title));
     const XmbLists lists = MakeXmbLists(kXmbPlace, true, true, "", SortableGames(), kNewestByTitle);
     std::vector<std::string> names;
     for (const XmbSort sort : kAllSorts)
@@ -1503,6 +1536,13 @@ TEST(XmbVariantsAreAsLongAsTheListsOwnFilesAndAllWritten)
             CHECK(FileIndex(lists, XmbSavesVariant(view)) < FileIndex(lists, XmbMenuVariant(view)));
             CHECK(FileIndex(lists, XmbGamesVariant(sort)) <
                   FileIndex(lists, XmbSavesVariant(view)));
+        }
+    }
+    for (const XmbSort sort : kAllSorts)
+    {
+        for (const char *titleId : {"", "BLES00001", "BLUS00002"})
+        {
+            names.push_back(XmbSelectView(sort, titleId) + ".xml");
         }
     }
     names.insert(names.end(),
@@ -1526,26 +1566,169 @@ TEST(XmbAllSavesAreListedInOneListInEverySortWithTheSameRows)
     const auto all = [&lists](XmbSort sort)
     { return ListFile(lists, XmbSavesVariant(XmbView{sort, XmbGroup::All})); };
     CHECK_EQUAL(std::string("0,2,1"), SaveKeyOrder(all(XmbSort::DateNewest)));
-    CHECK_EQUAL(std::string("1,2,0"), SaveKeyOrder(all(XmbSort::DateOldest)));
-    // By title whatever its case, then by subtitle; and the other way round.
+    // By title whatever its case, then by subtitle.
     CHECK_EQUAL(std::string("1,0,2"), SaveKeyOrder(all(XmbSort::Title)));
-    CHECK_EQUAL(std::string("2,1,0"), SaveKeyOrder(all(XmbSort::Subtitle)));
     CHECK(all(XmbSort::Title).find("owns_game_") == std::string::npos);
-    // A save's row is the same in every view, so its key and its script stay.
+    // A save's row is the same in every view, so its key stays.
     const std::string zeta = RowTable(all(XmbSort::DateNewest), "owns_save_0");
     CHECK(zeta.find("<String>Zeta</String>") != std::string::npos);
-    CHECK(zeta.find("owns_save_0.bat") != std::string::npos);
     for (const XmbSort sort : kAllSorts)
     {
         CHECK_EQUAL(zeta, RowTable(all(sort), "owns_save_0"));
         CHECK_EQUAL(zeta, RowTable(ListFile(lists, XmbGamesVariant(sort)), "owns_save_0"));
     }
-    std::size_t saveScripts = 0;
-    for (const XmbScript &script : lists.scripts)
+}
+
+TEST(XmbSavesToChooseFromAreListedForAllAndPerGameInEverySort)
+{
+    std::vector<XmbGame> games = SortableGames();
+    games[0].saves[1].icon = "/dev_hdd0/home/00000001/savedata/BLES00001-B/ICON0.PNG";
+    const XmbLists lists = MakeXmbLists(kXmbPlace, true, true, "", games, kNewestByTitle);
+    const char selectClass[] = "type:x-xcb/savedata-ps3delegate";
+    // Each view is the one view of a file of its own, named after it.
+    const auto view = [&lists](XmbSort sort, const std::string &titleId)
     {
-        saveScripts += script.key.compare(0, 10, "owns_save_") == 0 ? 1 : 0;
+        const std::string id = XmbSelectView(sort, titleId);
+        const std::string file = ListFile(lists, id + ".xml");
+        const std::size_t start = file.find("<View id=\"" + id + "\">");
+        return start == std::string::npos || file.find("<View ", start + 1) != std::string::npos
+                   ? std::string()
+                   : file.substr(start, file.find("</View>", start) - start);
+    };
+    const std::string file = ListFile(lists, XmbSelectView(XmbSort::DateNewest) + ".xml");
+    CHECK_EQUAL(std::string("owns_select_d"), XmbSelectView(XmbSort::DateNewest));
+    CHECK_EQUAL(std::string("owns_select_t_BLES00001"), XmbSelectView(XmbSort::Title, "BLES00001"));
+    // The rows come as the XMB's lists have them in the same sort.
+    CHECK_EQUAL(std::string("0,2,1"), SaveKeyOrder(view(XmbSort::DateNewest, ""), selectClass));
+    CHECK_EQUAL(std::string("1,0,2"), SaveKeyOrder(view(XmbSort::Title, ""), selectClass));
+    CHECK_EQUAL(std::string("0,1"),
+                SaveKeyOrder(view(XmbSort::DateNewest, "BLES00001"), selectClass));
+    CHECK_EQUAL(std::string("1,0"), SaveKeyOrder(view(XmbSort::Title, "BLES00001"), selectClass));
+    CHECK_EQUAL(std::string("2"), SaveKeyOrder(view(XmbSort::Title, "BLUS00002"), selectClass));
+    // A save with an icon of its own names the folder it is in; one without names a folder that
+    // holds no save, so the system's image shows.
+    const std::string withIcon = RowTable(file, "owns_save_1");
+    CHECK(withIcon.find("<Pair key=\"Ps3SaveData:Common.title\"><String>Alpha</String>") !=
+          std::string::npos);
+    CHECK(withIcon.find("<Pair key=\"Ps3SaveData:Ps3SaveData.subTitle\"><String>Beta</String>") !=
+          std::string::npos);
+    CHECK(withIcon.find("<Pair key=\"Ps3SaveData:Common.dirPath\">"
+                        "<String>/dev_hdd0/home/00000001/savedata</String>") != std::string::npos);
+    CHECK(withIcon.find("<Pair key=\"Ps3SaveData:Common.fileName\"><String>BLES00001-B</String>") !=
+          std::string::npos);
+    CHECK(RowTable(file, "owns_save_0")
+              .find("<Pair key=\"Ps3SaveData:Common.dirPath\">"
+                    "<String>/dev_hdd0/xmlhost/game_plugin</String>") != std::string::npos);
+    // The XMB's own lists never have the class: there it would open the system's options menu.
+    for (const XmbFile &listed : lists.files)
+    {
+        CHECK(listed.name.compare(0, 12, "owns_select_") == 0 ||
+              listed.content.find(selectClass) == std::string::npos);
     }
-    CHECK_EQUAL(std::size_t(3), saveScripts);
+    // Signed out there are no saves to choose from.
+    const XmbLists signedOut = MakeXmbLists(kXmbPlace, false, true, "", {}, kNewestByTitle);
+    CHECK(ListFile(signedOut, XmbSelectView(XmbSort::DateNewest) + ".xml").find("<Item ") ==
+          std::string::npos);
+}
+
+TEST(XmbSavesToChooseFromLeaveOutNamesNoSaveFolderCanHave)
+{
+    std::vector<XmbGame> games = SortableGames();
+    // From the cloud a file of any name can come; only a console's save folder name is taken.
+    for (const char *odd : {"BLES00001-A&B<C>\"'", "BLES00001-lower",
+                            "BLES00001-ABCDEFGHIJKLMNOPQRSTUV", "BLES00001/../X", ""})
+    {
+        games[0].saves.push_back(
+            ListedSave(odd, "Alpha", "Odd", false, "2026-04-01T10:00:00.000Z"));
+    }
+    const XmbLists lists = MakeXmbLists(kXmbPlace, true, true, "", games, kNewestByTitle);
+    for (const XmbSort sort : kAllSorts)
+    {
+        for (const char *titleId : {"", "BLES00001"})
+        {
+            const std::string file = ListFile(lists, XmbSelectView(sort, titleId) + ".xml");
+            CHECK(file.find("Odd") == std::string::npos);
+            CHECK(file.find("<String>BLES00001-A</String>") != std::string::npos);
+        }
+    }
+    // Nor does a game's ID that no save folder name starts with name a file.
+    games.push_back(XmbGame{"Odd game", "../SYS", {ListedSave("../SYSTEM", "Odd", "Odd", false)}});
+    const XmbLists withOddGame = MakeXmbLists(kXmbPlace, true, true, "", games, kNewestByTitle);
+    for (const auto &listed : withOddGame.files)
+    {
+        CHECK(listed.name.find('/') == std::string::npos);
+    }
+    // The XMB's own lists still show them, as before.
+    bool shown = false;
+    for (const auto &listed : lists.files)
+    {
+        shown = shown || (listed.name.compare(0, 12, "owns_select_") != 0 &&
+                          listed.content.find("BLES00001-lower") != std::string::npos);
+    }
+    CHECK(shown);
+}
+
+TEST(XmbSavesToChooseFromOfALargeLibraryAreSmallFilesAView)
+{
+    std::vector<XmbGame> games;
+    for (int g = 0; g < 100; ++g)
+    {
+        char titleId[16];
+        std::snprintf(titleId, sizeof titleId, "BLES%05d", g);
+        XmbGame game{std::string("Game ") + titleId, titleId, {}};
+        for (int s = 0; s < 20; ++s)
+        {
+            char name[32];
+            std::snprintf(name, sizeof name, "%s-SLOT%02d", titleId, s);
+            game.saves.push_back(ListedSave(name, game.title, std::string("Slot ") + name, false,
+                                            "2026-04-01T10:00:00.000Z"));
+        }
+        games.push_back(game);
+    }
+    const XmbLists lists = MakeXmbLists(kXmbPlace, true, true, "", games, kNewestByTitle);
+    const std::string all = ListFile(lists, XmbSelectView(XmbSort::DateNewest) + ".xml");
+    // 2000 saves: the view of all is one file the plugin reads alone, a part at a time.
+    std::size_t rows = 0;
+    for (std::size_t at = all.find("<Item "); at != std::string::npos;
+         at = all.find("<Item ", at + 1))
+    {
+        ++rows;
+    }
+    CHECK_EQUAL(std::size_t(2000), rows);
+    CHECK(all.size() < 1024 * 1024);
+    // A game's view holds that game's saves only.
+    const std::string one = ListFile(lists, XmbSelectView(XmbSort::Title, "BLES00042") + ".xml");
+    CHECK(one.find("BLES00042-SLOT19") != std::string::npos);
+    CHECK(one.find("BLES00041-") == std::string::npos && one.size() < 16 * 1024);
+}
+
+TEST(XmbFilesOfOlderListsAreStaleAndNoOthers)
+{
+    const XmbLists lists = MakeXmbLists(kXmbPlace, true, true, "", SortableGames(), kNewestByTitle);
+    std::vector<std::string> present{"owns_select.xml", "owns_select_d.xml",
+                                     "owns_select_d_GONE00001.xml", "owns_select_o.xml",
+                                     XmbSelectView(XmbSort::Title, "BLES00001") + ".xml"};
+    // The views of the sorts the lists offered before: oldest first and by size.
+    for (const char *old : {"owns_m_ot.xml", "owns_m_sa.xml", "owns_sa_oa.xml", "owns_sa_st.xml",
+                            "owns_ga_ot.xml", "owns_ga_st.xml"})
+    {
+        present.push_back(old);
+    }
+    // Every file of these lists stays, and so does anything not of the lists' naming.
+    for (const XmbFile &file : lists.files)
+    {
+        present.push_back(file.name);
+    }
+    for (const char *other : {"owns_m_ot.txt", "owns_m_", "owns_mine.xml", "owns_saves.xml.bak",
+                              "notes.xml", "xmb_view.txt"})
+    {
+        present.push_back(other);
+    }
+    CHECK(StaleXmbFiles(present, lists) ==
+          (std::vector<std::string>{"owns_select.xml", "owns_select_d_GONE00001.xml",
+                                    "owns_select_o.xml", "owns_m_ot.xml", "owns_m_sa.xml",
+                                    "owns_sa_oa.xml", "owns_sa_st.xml", "owns_ga_ot.xml",
+                                    "owns_ga_st.xml"}));
 }
 
 TEST(XmbGamesAreFoldersByTitleWithTheirSavesInEverySort)
@@ -1564,44 +1747,45 @@ TEST(XmbGamesAreFoldersByTitleWithTheirSavesInEverySort)
         return SaveKeyOrder(file.substr(0, file.find("owns_game_1_view")));
     };
     CHECK_EQUAL(std::string("0,1"), alpha(XmbSort::DateNewest));
-    CHECK_EQUAL(std::string("1,0"), alpha(XmbSort::DateOldest));
     CHECK_EQUAL(std::string("1,0"), alpha(XmbSort::Title));
-    CHECK_EQUAL(std::string("1,0"), alpha(XmbSort::Subtitle));
     CHECK_EQUAL(std::string("1,0,2"),
-                SaveKeyOrder(ListFile(lists, XmbGamesVariant(XmbSort::DateOldest))));
+                SaveKeyOrder(ListFile(lists, XmbGamesVariant(XmbSort::Title))));
 }
 
 TEST(XmbListsOwnFilesHoldTheChosenViewAndOpenEachOther)
 {
-    const XmbView all{XmbSort::Subtitle, XmbGroup::All};
+    const XmbView all{XmbSort::Title, XmbGroup::All};
     const XmbLists lists = MakeXmbLists(kXmbPlace, true, true, "", SortableGames(), all);
     CHECK_EQUAL(Replaced(ListFile(lists, XmbMenuVariant(all)), XmbSavesVariant(all), xmbSavesFile),
                 ListFile(lists, xmbMenuFile));
     CHECK_EQUAL(ListFile(lists, XmbSavesVariant(all)), ListFile(lists, xmbSavesFile));
-    CHECK_EQUAL(ListFile(lists, XmbGamesVariant(XmbSort::Subtitle)), ListFile(lists, xmbGamesFile));
-    const XmbView grouped{XmbSort::DateOldest, XmbGroup::ByTitle};
+    CHECK_EQUAL(ListFile(lists, XmbGamesVariant(XmbSort::Title)), ListFile(lists, xmbGamesFile));
+    const XmbView grouped{XmbSort::Title, XmbGroup::ByTitle};
     const XmbLists other = MakeXmbLists(kXmbPlace, true, true, "", SortableGames(), grouped);
-    CHECK_EQUAL(Replaced(ListFile(other, XmbSavesVariant(grouped)),
-                         XmbGamesVariant(XmbSort::DateOldest), xmbGamesFile),
+    CHECK_EQUAL(Replaced(ListFile(other, XmbSavesVariant(grouped)), XmbGamesVariant(XmbSort::Title),
+                         xmbGamesFile),
                 ListFile(other, xmbSavesFile));
-    CHECK_EQUAL(ListFile(other, XmbGamesVariant(XmbSort::DateOldest)),
-                ListFile(other, xmbGamesFile));
+    CHECK_EQUAL(ListFile(other, XmbGamesVariant(XmbSort::Title)), ListFile(other, xmbGamesFile));
     CHECK(ListFile(other, xmbFolderFile).find(std::string(xmbMenuFile) + "#") != std::string::npos);
 }
 
 TEST(XmbRowsIndexTellsTheTextsOfEachRow)
 {
     XmbSave save = ListedSave("BLES00001-SAVE", "Tab\tGame", "Sub\\way", true);
-    save.info = "Sub\\way\n1/1/2026 10:00   64 KB";
-    save.updated = "1/1/2026 10:00";
+    save.info = "1/1/2026  10:00  64 KB";
+    save.updated = "1/1/2026  10:00";
     save.size = "64 KB";
     save.detail = "Line 1\nLine 2";
-    const XmbLists lists = MakeXmbLists(
-        kXmbPlace, true, true, "", {XmbGame{"Tab\tGame", "BLES00001", {save}}}, kNewestByTitle);
-    // A backslash, a tab and a line break in a field are escaped; tabs separate the fields.
-    CHECK_EQUAL(std::string("G\towns_game_0\tBLES00001\tTab\\tGame\tBLES00001 | 1 save\t1\n"
+    const XmbLists lists =
+        MakeXmbLists(kXmbPlace, true, true, "11.8 GB / 15 GB",
+                     {XmbGame{"Tab\tGame", "BLES00001", {save}}}, kNewestByTitle);
+    // A backslash, a tab and a line break in a field are escaped; tabs separate the fields. The
+    // saves in the cloud's row comes first, with no title: the system names it.
+    CHECK_EQUAL(std::string("C\towns_cloud\t\t\t11.8 GB / 15 GB\n"
+                            "U\towns_upload\t\t\t\n"
+                            "G\towns_game_0\tBLES00001\tTab\\tGame\tBLES00001 | 1 save\t1\n"
                             "S\towns_save_0\tBLES00001-SAVE\tTab\\tGame\t"
-                            "Sub\\\\way\\n1/1/2026 10:00   64 KB\tSub\\\\way\t1/1/2026 10:00\t"
+                            "1/1/2026  10:00  64 KB\tSub\\\\way\t1/1/2026  10:00\t"
                             "64 KB\tLine 1\\nLine 2\tBLES00001\n"),
                 ListFile(lists, xmbRowsFile));
 }
@@ -1620,91 +1804,6 @@ TEST(XmbSaveCarriesItsDetailWithoutTheLineBreaksAfterIt)
     CHECK(games.size() == 2 && games[1].saves.size() == 1 &&
           games[1].saves[0].subtitle == "Chapter 3" &&
           games[1].saves[0].detail == "Level 12\nBoss");
-}
-
-TEST(XmbGameActionsAreReadFromTheActionFile)
-{
-    XmbGameAction what = XmbGameAction::DeleteAll;
-    std::string titleId;
-    CHECK(ReadXmbGameAction("downloadall:BLES00001", what, titleId));
-    CHECK(what == XmbGameAction::DownloadAll && titleId == "BLES00001");
-    CHECK(ReadXmbGameAction("deleteall:BLES00001", what, titleId));
-    CHECK(what == XmbGameAction::DeleteAll);
-    CHECK(!ReadXmbGameAction("deleteall:", what, titleId));
-    CHECK(!ReadXmbGameAction("delete:BLES00001-SAVE", what, titleId));
-    XmbSaveAction saveWhat = XmbSaveAction::Download;
-    std::string name;
-    CHECK(!ReadXmbSaveAction("deleteall:BLES00001", saveWhat, name));
-}
-
-TEST(XmbGameDownloadLoadsEverySaveAndAsksOnlyToReplace)
-{
-    Setup setup;
-    PutSaves(setup.console);
-    setup.console.Put(std::string(kSavedata) + "/BLES00001-SAVE2/DATA.BIN", "data-3", kWritten);
-    setup.Run();
-    TestConsole other;
-    other.MakeDirectories(kSavedata);
-    Browsing there(setup, other);
-    bool changed = false;
-    CHECK_EQUAL(std::string("Downloaded 2 of 2 saves of Game One (BLES00001)."),
-                DownloadXmbGame(there.browser, "BLES00001", &changed).text);
-    CHECK(changed);
-    CHECK(setup.display.questions.empty());
-    CHECK_EQUAL(std::string("data-3"),
-                other.Content(std::string(kSavedata) + "/BLES00001-SAVE2/DATA.BIN"));
-    CHECK(!other.Exists(std::string(kSavedata) + "/BLUS00002-AUTO"));
-    // Saves there already are counted, and change nothing.
-    CHECK_EQUAL(std::string("Downloaded 2 of 2 saves of Game One (BLES00001)."),
-                DownloadXmbGame(there.browser, "BLES00001", &changed).text);
-    CHECK(!changed);
-    // A different copy is asked about, and stays on No.
-    other.Put(std::string(kSave) + "/DATA.BIN", "played there", kChanged);
-    setup.display.answers = {Answer::No};
-    CHECK_EQUAL(std::string("Downloaded 1 of 2 saves of Game One (BLES00001)."),
-                DownloadXmbGame(there.browser, "BLES00001", &changed).text);
-    CHECK(!changed);
-    CHECK_EQUAL(std::size_t(1), setup.display.questions.size());
-    CHECK_EQUAL(std::string("played there"), other.Content(std::string(kSave) + "/DATA.BIN"));
-    CHECK(DownloadXmbGame(there.browser, "BLES00009", &changed).text.find("no longer") !=
-          std::string::npos);
-    CHECK(changed);
-    CHECK_EQUAL(std::string("Downloaded 1 of 1 save of BLUS00002."),
-                DownloadXmbGame(there.browser, "BLUS00002").text);
-}
-
-TEST(XmbGameDeleteTrashesOnlyWhatTheConsoleHasNotAndAsksNothing)
-{
-    Setup setup;
-    PutSaves(setup.console);
-    setup.console.Put(std::string(kSavedata) + "/BLES00001-SAVE2/DATA.BIN", "data-3", kWritten);
-    setup.Run();
-    {
-        Browsing here(setup, setup.console);
-        bool changed = true;
-        CHECK_EQUAL(
-            std::string("0 saves of Game One (BLES00001) moved to the Drive trash; 2 on this PS3 "
-                        "kept."),
-            DeleteXmbGame(here.browser, "BLES00001", &changed).text);
-        CHECK(!changed);
-    }
-    setup.DeleteSave("BLES00001-SAVE2");
-    Browsing here(setup, setup.console);
-    bool changed = false;
-    CHECK_EQUAL(
-        std::string("1 save of Game One (BLES00001) moved to the Drive trash; 1 on this PS3 "
-                    "kept."),
-        DeleteXmbGame(here.browser, "BLES00001", &changed).text);
-    CHECK(changed);
-    CHECK(setup.cloud.Tree(setup.rootId).find("BLES00001-SAVE2.tar") == std::string::npos);
-    CHECK(setup.cloud.Tree(setup.rootId).find("BLES00001-SAVE.tar") != std::string::npos);
-    TestConsole other;
-    other.MakeDirectories(kSavedata);
-    Browsing there(setup, other);
-    CHECK_EQUAL(std::string("1 save of BLUS00002 moved to the Drive trash."),
-                DeleteXmbGame(there.browser, "BLUS00002").text);
-    CHECK(setup.display.questions.empty());
-    CHECK(DeleteXmbGame(there.browser, "BLUS00002").text.find("no longer") != std::string::npos);
 }
 
 TEST(ArchiveMadeAnewIsNotTakenForAChangeOfTheSave)
@@ -1728,16 +1827,18 @@ TEST(SizesAndTimesReadAsAPersonReadsThem)
     CHECK_EQUAL(std::string("36 MB"), ShownSize(38 * 1000 * 1000));
     // The console's own: day first, 12-hour clock, an hour east of UTC.
     const DateStyle console{DateOrder::DayMonthYear, true, 60};
-    CHECK_EQUAL(std::string("14/11/2026 11:56 AM"), ShownTime("2026-11-14T10:56:21.672Z", console));
-    CHECK_EQUAL(std::string("29/12/2023 6:19 PM"), ShownTime("2023-12-29T17:19:00.000Z", console));
+    CHECK_EQUAL(std::string("14/11/2026  11:56 AM"),
+                ShownTime("2026-11-14T10:56:21.672Z", console));
+    CHECK_EQUAL(std::string("29/12/2023  6:19 PM"), ShownTime("2023-12-29T17:19:00.000Z", console));
     // Midnight and noon, and a date that local time moves to the next day, month and year.
-    CHECK_EQUAL(std::string("1/1/2024 12:30 AM"), ShownTime("2023-12-31T23:30:00.000Z", console));
-    CHECK_EQUAL(std::string("14/11/2026 12:05 PM"), ShownTime("2026-11-14T11:05:00.000Z", console));
+    CHECK_EQUAL(std::string("1/1/2024  12:30 AM"), ShownTime("2023-12-31T23:30:00.000Z", console));
+    CHECK_EQUAL(std::string("14/11/2026  12:05 PM"),
+                ShownTime("2026-11-14T11:05:00.000Z", console));
     CHECK_EQUAL(
-        std::string("2024/2/29 12:05"),
+        std::string("2024/2/29  12:05"),
         ShownTime("2024-02-29T13:05:00.000Z", DateStyle{DateOrder::YearMonthDay, false, -60}));
     CHECK_EQUAL(
-        std::string("12/31/2023 23:30"),
+        std::string("12/31/2023  23:30"),
         ShownTime("2023-12-31T23:30:00.000Z", DateStyle{DateOrder::MonthDayYear, false, 0}));
     // A time not in Drive's form, or out of range, is shown as it is.
     CHECK_EQUAL(std::string("soon"), ShownTime("soon", console));
@@ -1746,8 +1847,9 @@ TEST(SizesAndTimesReadAsAPersonReadsThem)
 
 namespace
 {
-const SaveTarget kHere{TestOwner(2, 'b', ""), std::string(kIdpsSize, '\x22')};
 const char kForeignSave[] = "BLES00005-SAVE";
+const char kOtherSavedataForResign[] = "/dev_hdd0/home/00000003/savedata";
+const char kUsbSavedataForResign[] = "/dev_usb001/PS3/SAVEDATA";
 
 // Whether StoreForeignSave() damages a signature of the save's PARAM.PFD.
 const bool kDamaged = true;
@@ -1810,7 +1912,7 @@ TEST(SaveThatCannotBeMadeThisUsersIsDownloadedAsItIsAndIsNamed)
           owner.userId == 1);
 }
 
-TEST(BrowserSaysWhetherALoadedSaveWasMadeThisUsers)
+TEST(SaveCopiedToTheUserIsMadeThatUsers)
 {
     Setup setup;
     setup.console.MakeDirectories(kSavedata);
@@ -1818,32 +1920,73 @@ TEST(BrowserSaysWhetherALoadedSaveWasMadeThisUsers)
     setup.target = &kHere;
     {
         Browsing browsing(setup, setup.console);
-        CHECK(browsing.browser.Load(kForeignSave) == LoadResult::Loaded);
+        CHECK(browsing.browser.Copy(kForeignSave, CopyPlace{kSavedata, nullptr, &setup.registry,
+                                                            false}) == Copied::Done);
     }
     SaveOwner owner;
     CHECK(ReadSfoOwner(
               setup.console.Content(std::string(kSavedata) + "/" + kForeignSave + "/PARAM.SFO"),
               owner) &&
           owner == kHere.owner);
-
-    Setup other;
-    other.console.MakeDirectories(kSavedata);
-    StoreForeignSave(other, kDamaged);
-    other.target = &kHere;
-    Browsing browsing(other, other.console);
-    CHECK(browsing.browser.Load(kForeignSave) == LoadResult::LoadedNotResigned);
-    CHECK(ShownResult(kForeignSave, LoadResult::LoadedNotResigned).text.find("as it was") !=
-          std::string::npos);
 }
 
-TEST(SaveLoadedAsItWasIsRegisteredToo)
+TEST(SaveThatCannotBeMadeTheUsersIsNotCopiedToAUserButToAUsbDevice)
+{
+    Setup setup;
+    setup.console.MakeDirectories(kSavedata);
+    setup.console.MakeDirectories(kOtherSavedataForResign);
+    setup.console.MakeDirectories(kUsbSavedataForResign);
+    StoreForeignSave(setup, kDamaged);
+    setup.target = &kHere;
+    Browsing browsing(setup, setup.console);
+    // Neither to this user nor to another: the game might refuse a save left someone else's.
+    CHECK(browsing.browser.Copy(kForeignSave, CopyPlace{kSavedata, nullptr, &setup.registry,
+                                                        false}) == Copied::NotAllowed);
+    CHECK(browsing.browser.Copy(
+              kForeignSave, CopyPlace{kOtherSavedataForResign, &kHere, &setup.registry, false}) ==
+          Copied::NotAllowed);
+    CHECK(!setup.console.Exists(std::string(kSavedata) + "/" + kForeignSave));
+    CHECK(!setup.console.Exists(std::string(kOtherSavedataForResign) + "/" + kForeignSave));
+    CHECK(browsing.state.Find(kForeignSave) == nullptr);
+    CHECK(setup.registry.folders.empty());
+    // A USB device keeps saves as they are.
+    CHECK(browsing.browser.Copy(kForeignSave, CopyPlace{kUsbSavedataForResign, nullptr,
+                                                        &setup.registry, true}) == Copied::Done);
+}
+
+TEST(SaveIsNotCopiedToAUserWhoseIdsCannotBeReadButSyncedAsItIs)
+{
+    Setup setup;
+    setup.console.MakeDirectories(kSavedata);
+    setup.console.MakeDirectories(kOtherSavedataForResign);
+    StoreForeignSave(setup, kSound);
+    {
+        Browsing browsing(setup, setup.console);
+        CHECK(browsing.browser.Copy(kForeignSave, CopyPlace{kOtherSavedataForResign, nullptr,
+                                                            &setup.registry, false}) ==
+              Copied::NotAllowed);
+        CHECK(!setup.console.Exists(std::string(kOtherSavedataForResign) + "/" + kForeignSave));
+        // Nor to this user, whose own ids cannot be read either.
+        CHECK(browsing.browser.Copy(kForeignSave, CopyPlace{kSavedata, nullptr, &setup.registry,
+                                                            false}) == Copied::NotAllowed);
+        CHECK(!setup.console.Exists(std::string(kSavedata) + "/" + kForeignSave));
+        CHECK(browsing.state.Find(kForeignSave) == nullptr && setup.registry.folders.empty());
+        // Refused before the download: nothing was fetched for it.
+        CHECK_EQUAL(0, setup.cloud.Downloads());
+    }
+    // The sync still downloads it as it is.
+    setup.Run();
+    CHECK_EQUAL(std::string("five"),
+                setup.console.Content(std::string(kSavedata) + "/" + kForeignSave + "/DATA.BIN"));
+}
+
+TEST(SaveSyncedAsItWasIsRegisteredToo)
 {
     Setup setup;
     setup.console.MakeDirectories(kSavedata);
     StoreForeignSave(setup, kDamaged);
     setup.target = &kHere;
-    Browsing browsing(setup, setup.console);
-    CHECK(browsing.browser.Load(kForeignSave) == LoadResult::LoadedNotResigned);
+    setup.Run();
     CHECK(setup.registry.folders ==
           std::vector<std::string>{std::string(kSavedata) + "/" + kForeignSave});
 }
@@ -1970,8 +2113,10 @@ TEST(SaveKeptInTheCloudOnlyIsDownloadedOnlyWhenPicked)
     CHECK(!other.Exists(std::string(kSavedata) + "/NPEB00003-USB"));
     CHECK(setup.display.questions.empty());
     {
+        setup.target = &kHere;
         Browsing browsing(setup, other);
-        CHECK(browsing.browser.Load("NPEB00003-USB") == LoadResult::Loaded);
+        CHECK(browsing.browser.Copy("NPEB00003-USB", CopyPlace{kSavedata, nullptr, &setup.registry,
+                                                               false}) == Copied::Done);
     }
     CHECK_EQUAL(std::string("usb"),
                 other.Content(std::string(kSavedata) + "/NPEB00003-USB/DATA.BIN"));
@@ -2008,4 +2153,773 @@ TEST(SaveKeptInTheCloudOnlyThatTheConsoleHasTooIsTakenAsTheSame)
     setup.Run();
     CHECK(setup.display.questions.empty());
     CHECK_EQUAL(0, setup.cloud.Updates());
+}
+
+namespace
+{
+const char kUsbDevice[] = "/dev_usb000";
+const char kUsbSavedata[] = "/dev_usb000/PS3/SAVEDATA";
+const char kOtherSavedata[] = "/dev_hdd0/home/00000002/savedata";
+const char kCopying[] = "Copying...\nPlease wait.";
+const char kDeleting[] = "Deleting...\nPlease wait.";
+const char kNotAllowed[] = "Copying of this saved data is not allowed.";
+const char kSameName[] =
+    "The data cannot be saved. There is saved data with the same name at the save destination.";
+
+/**
+ * A copy's or a delete's display that keeps what it was told, and stops as a script says: the user
+ * asks to stop while the bar is at a given step, and answers the question from the script.
+ */
+class ScriptedBarDisplay : public BarDisplay
+{
+  public:
+    void OpenBar(const std::string &message) override
+    {
+        messages.push_back(message);
+        filled = 0;
+    }
+    void AdvanceBar(unsigned int points) override
+    {
+        filled += points;
+        ++steps;
+        stopAsked = stopAsked || steps == stopAtStep;
+    }
+    bool Cancelled() const override
+    {
+        return stopAsked;
+    }
+    void Resume() override
+    {
+        stopAsked = false;
+        ++resumed;
+    }
+    Answer AskToStop(const std::string &question) override
+    {
+        questions.push_back(question);
+        return answer;
+    }
+    void ShowBarError(const std::string &message) override
+    {
+        errors.push_back(message);
+    }
+    void Close() override
+    {
+        closed = true;
+    }
+
+    /** The bar's step after which the user asks to stop; 0 for never. */
+    unsigned int stopAtStep = 0;
+    Answer answer = Answer::None;
+    std::vector<std::string> messages;
+    std::vector<std::string> questions;
+    std::vector<std::string> errors;
+    unsigned int filled = 0;
+    unsigned int steps = 0;
+    unsigned int resumed = 0;
+    bool stopAsked = false;
+    bool closed = false;
+};
+
+/** A batch read from the action file; its action is Delete and its list empty when refused. */
+XmbBatch Batch(const std::string &action)
+{
+    XmbBatch batch{XmbBatchAction::Delete, std::string(), {}, {}};
+    ReadXmbBatch(action, batch);
+    return batch;
+}
+
+/** Whether a save folder is there with a file of a content. */
+bool HasCopy(TestConsole &console, const std::string &savedata, const std::string &save,
+             const std::string &content)
+{
+    return console.Content(savedata + "/" + save + "/DATA.BIN") == content;
+}
+
+const std::vector<std::string> kBothSaves{"BLES00001-SAVE", "BLUS00002-AUTO"};
+} // namespace
+
+TEST(XmbBatchesAreReadFromTheActionFileAndAnythingElseIsRefused)
+{
+    XmbBatch batch = Batch("copy:user:00000002\nBLES00001-SAVE\nBLUS00002-AUTO");
+    CHECK(batch.action == XmbBatchAction::CopyToUser && batch.destination == "00000002");
+    CHECK(batch.names == kBothSaves);
+    batch = Batch("copy:usb:000\nBLES00001-SAVE");
+    CHECK(batch.action == XmbBatchAction::CopyToUsb && batch.destination == "000");
+    batch = Batch("delete\nBLES00001-SAVE\nBLUS00002-AUTO");
+    CHECK(batch.action == XmbBatchAction::Delete && batch.names == kBothSaves);
+    batch = Batch("upload\nBLES00001-SAVE\nBLUS00002-AUTO");
+    CHECK(batch.action == XmbBatchAction::Upload && batch.destination.empty() &&
+          batch.names == kBothSaves && batch.overwrites.empty());
+    // A save the user chose to replace in the cloud is marked so; its name is the save's.
+    batch = Batch("upload\n+BLES00001-SAVE\nBLUS00002-AUTO");
+    CHECK(batch.names == kBothSaves &&
+          batch.overwrites == std::vector<std::string>{"BLES00001-SAVE"});
+    const char *refused[] = {
+        // An upload names its saves alone, of the same names as the others.
+        "upload", "upload:\nA", "upload:usb:000\nA", "upload\n../A", "upload\nA\nA",
+        "upload\nA\n+A", "upload\n+", "upload\n++A", "upload\n+../A",
+        // Only an upload replaces a save of the same name.
+        "delete\n+A", "copy:user:00000002\n+A", "copy:usb:000\n+A",
+        // No save, or a first line of another form.
+        "delete", "copy:user:00000002", "copy:user:0000002\nA", "copy:user:000000002\nA",
+        "copy:user:0000000x\nA", "copy:usb:00\nA", "copy:usb:0001\nA", "move\nA",
+        "delete:BLES00001-SAVE", "deleteall:BLES00001", "deleteall\nA", "copy:\nA",
+        // A name with a path in it, an empty one, one of other characters, or one twice.
+        "delete\n../BLES00001-SAVE", "delete\nBLES00001/SAVE", "delete\nA\n\nB", "delete\nA\r",
+        "delete\nA B", "delete\nA\nA"};
+    for (const char *action : refused)
+    {
+        if (ReadXmbBatch(action, batch))
+        {
+            ReportFailure(__FILE__, __LINE__, std::string("read: ") + action);
+        }
+    }
+    // As the console names a save folder: at most 31 characters, capitals, digits, - and _.
+    CHECK(ReadXmbBatch("delete\n" + std::string(31, 'A'), batch));
+    CHECK(!ReadXmbBatch("delete\n" + std::string(32, 'A'), batch));
+    CHECK(!ReadXmbBatch("delete\nbles00001-save", batch));
+    // One save's delete is a batch of one, as its Delete and its game folder's write it.
+    batch = Batch("delete\nBLES00001-SAVE");
+    CHECK(batch.action == XmbBatchAction::Delete &&
+          batch.names == std::vector<std::string>{"BLES00001-SAVE"});
+}
+
+TEST(XmbCopyGoesWhereTheUserOrTheUsbDeviceIs)
+{
+    TestConsole console;
+    CHECK(MakeCopySavedata(console, Batch("copy:user:00000002\nA")).empty());
+    CHECK(MakeCopySavedata(console, Batch("copy:usb:000\nA")).empty());
+    CHECK(MakeCopySavedata(console, Batch("delete\nA")).empty());
+    console.MakeDirectories("/dev_hdd0/home/00000002");
+    console.MakeDirectories(kUsbDevice);
+    CHECK_EQUAL(std::string(kOtherSavedata),
+                MakeCopySavedata(console, Batch("copy:user:00000002\nA")));
+    CHECK(console.Exists(kOtherSavedata));
+    // The system makes PS3/SAVEDATA on a USB device it copies to.
+    CHECK_EQUAL(std::string(kUsbSavedata), MakeCopySavedata(console, Batch("copy:usb:000\nA")));
+    CHECK(console.Exists(kUsbSavedata));
+}
+
+TEST(XmbCopyToUsbTakesTheSavesAsTheyAreWithOneBar)
+{
+    Setup setup;
+    PutSaves(setup.console);
+    setup.Run();
+    setup.console.MakeDirectories(kUsbSavedata);
+    // A target would make another user's copy theirs; a USB device's place has none.
+    Browsing browsing(setup, setup.console);
+    ScriptedBarDisplay display;
+    bool copied = false;
+    const Notice notice =
+        CopyXmbSaves(browsing.browser, kBothSaves,
+                     CopyPlace{kUsbSavedata, nullptr, &setup.registry, true}, display, &copied);
+    CHECK_EQUAL(std::string("Copy completed."), notice.text);
+    CHECK(copied && !notice.problem);
+    CHECK(display.messages == std::vector<std::string>{kCopying});
+    CHECK_EQUAL(100u, display.filled);
+    CHECK(display.closed && display.errors.empty() && display.questions.empty());
+    CHECK(HasCopy(setup.console, kUsbSavedata, "BLES00001-SAVE", "data-1"));
+    CHECK(HasCopy(setup.console, kUsbSavedata, "BLUS00002-AUTO", "data-2"));
+    CHECK_EQUAL(setup.console.Content(std::string(kSave) + "/PARAM.SFO"),
+                setup.console.Content(std::string(kUsbSavedata) + "/BLES00001-SAVE/PARAM.SFO"));
+    // The copies are no part of the user's sync.
+    CHECK(setup.Run());
+    CHECK_EQUAL(0, setup.cloud.Updates());
+}
+
+TEST(XmbCopyToAnotherUserMakesTheSavesThatUsersWithoutABaseOfTheirs)
+{
+    Setup setup;
+    PutSaves(setup.console);
+    setup.Run();
+    TestConsole other;
+    other.MakeDirectories(kSavedata);
+    other.MakeDirectories(kOtherSavedata);
+    Browsing browsing(setup, other);
+    ScriptedBarDisplay display;
+    const Notice notice =
+        CopyXmbSaves(browsing.browser, {"BLES00001-SAVE"},
+                     CopyPlace{kOtherSavedata, &kHere, &setup.registry, false}, display);
+    CHECK_EQUAL(std::string("Copy completed."), notice.text);
+    SaveOwner owner;
+    CHECK(ReadSfoOwner(other.Content(std::string(kOtherSavedata) + "/BLES00001-SAVE/PARAM.SFO"),
+                       owner) &&
+          owner == kHere.owner);
+    CHECK(setup.registry.folders ==
+          std::vector<std::string>{std::string(kOtherSavedata) + "/BLES00001-SAVE"});
+    // This user's bases are this user's saves'.
+    CHECK(browsing.state.Find("BLES00001-SAVE") == nullptr);
+    CHECK(!other.Exists(std::string(kSavedata) + "/BLES00001-SAVE"));
+}
+
+TEST(XmbCopyToAUserWhoseIdsCannotBeReadRefusesEachSaveUnfetchedAndGoesOn)
+{
+    Setup setup;
+    PutSaves(setup.console);
+    setup.Run();
+    const int fetchedBefore = setup.cloud.Downloads();
+    TestConsole other;
+    other.MakeDirectories(kSavedata);
+    other.MakeDirectories(kOtherSavedata);
+    Browsing browsing(setup, other);
+    ScriptedBarDisplay display;
+    bool copied = true;
+    const Notice notice =
+        CopyXmbSaves(browsing.browser, kBothSaves,
+                     CopyPlace{kOtherSavedata, nullptr, &setup.registry, false}, display, &copied);
+    // Each save told, the next one tried all the same, as for any refusal.
+    CHECK_EQUAL(2u, display.errors.size());
+    CHECK(display.errors[0].find(kNotAllowed) != std::string::npos &&
+          display.errors[1].find(kNotAllowed) != std::string::npos);
+    CHECK(display.filled == 100 && !copied && notice.text.empty());
+    CHECK_EQUAL(fetchedBefore, setup.cloud.Downloads());
+    CHECK(!other.Exists(std::string(kOtherSavedata) + "/BLES00001-SAVE"));
+}
+
+TEST(XmbCopyToThisUserIsADownloadWithItsBase)
+{
+    Setup setup;
+    PutSaves(setup.console);
+    setup.Run();
+    TestConsole other;
+    other.MakeDirectories(kSavedata);
+    setup.target = &kHere;
+    Browsing browsing(setup, other);
+    ScriptedBarDisplay display;
+    bool copied = false;
+    CopyXmbSaves(browsing.browser, {"BLUS00002-AUTO"},
+                 CopyPlace{kSavedata, nullptr, &setup.registry, false}, display, &copied);
+    CHECK(copied && HasCopy(other, kSavedata, "BLUS00002-AUTO", "data-2"));
+    const SaveBase *base = browsing.state.Find("BLUS00002-AUTO");
+    CHECK(base != nullptr && base->fileId == setup.ArchiveId("BLUS00002-AUTO") &&
+          !base->downloading);
+    CHECK(browsing.browser.Status("BLUS00002-AUTO") == SaveStatus::Same);
+}
+
+TEST(XmbCopyToThisUserThatFailsHalfwayLeavesNothingAndCanBeDoneAgain)
+{
+    Setup setup;
+    PutSaves(setup.console);
+    setup.Run();
+    TestConsole other;
+    other.MakeDirectories(kSavedata);
+    setup.target = &kHere;
+    Browsing browsing(setup, other);
+    const std::string folder = std::string(kSavedata) + "/BLES00001-SAVE";
+    const CopyPlace here{kSavedata, nullptr, &setup.registry, false};
+    // The disk fails after the first file of the save.
+    other.FailWritesIn(folder, 1);
+    CHECK(browsing.browser.Copy("BLES00001-SAVE", here) == Copied::Failed);
+    CHECK(!other.Exists(folder));
+    CHECK(browsing.state.Find("BLES00001-SAVE") == nullptr && setup.registry.folders.empty());
+    // Nothing of it refuses the next copy.
+    other.FailWritesIn(std::string(), 0);
+    CHECK(browsing.browser.Copy("BLES00001-SAVE", here) == Copied::Done);
+    CHECK(HasCopy(other, kSavedata, "BLES00001-SAVE", "data-1"));
+}
+
+TEST(XmbCopyRefusesASaveTheDestinationHasAndGoesOn)
+{
+    Setup setup;
+    PutSaves(setup.console);
+    setup.Run();
+    Browsing browsing(setup, setup.console);
+    ScriptedBarDisplay display;
+    // User 2 has a save of the first name already; the copy never replaces it.
+    const Notice notice =
+        CopyXmbSaves(browsing.browser, kBothSaves,
+                     CopyPlace{kOtherSavedata, &kHere, &setup.registry, false}, display);
+    CHECK(display.errors ==
+          std::vector<std::string>{std::string("Game One (BLES00001):\nBLES00001-SAVE\n\n") +
+                                   kSameName});
+    CHECK_EQUAL(std::string("other user"),
+                setup.console.Content(std::string(kOtherSavedata) + "/BLES00001-SAVE/DATA.BIN"));
+    CHECK(HasCopy(setup.console, kOtherSavedata, "BLUS00002-AUTO", "data-2"));
+    CHECK_EQUAL(std::string("Copy completed."), notice.text);
+    CHECK_EQUAL(100u, display.filled);
+}
+
+TEST(XmbCopyWhoseEverySaveIsRefusedEndsWithNothingMoreSaid)
+{
+    Setup setup;
+    PutSaves(setup.console);
+    setup.Run();
+    Browsing browsing(setup, setup.console);
+    ScriptedBarDisplay display;
+    bool copied = true;
+    const Notice notice =
+        CopyXmbSaves(browsing.browser, {"BLES00001-SAVE"},
+                     CopyPlace{kOtherSavedata, &kHere, &setup.registry, false}, display, &copied);
+    // User 2 has the save already: refused, not failed.
+    CHECK(display.errors.size() == 1 && display.errors[0].find(kSameName) != std::string::npos);
+    CHECK(notice.text.empty() && !copied && display.closed);
+}
+
+TEST(XmbCopyRefusesACopyProtectedSaveElsewhereButNotToThisUser)
+{
+    Setup setup;
+    const SaveOwner owner = TestOwner(1, 'a', "0123456789abcdef");
+    setup.console.Put(std::string(kSavedata) + "/BLES00003-LOCKED/PARAM.SFO",
+                      MakeSfo(SaveTexts{"Locked", std::string(), std::string()}, owner, 1),
+                      kWritten);
+    setup.console.Put(std::string(kSavedata) + "/BLES00003-LOCKED/DATA.BIN", "locked", kWritten);
+    setup.Run();
+    TestConsole other;
+    other.MakeDirectories(kSavedata);
+    other.MakeDirectories(kUsbSavedata);
+    Browsing browsing(setup, other);
+    ScriptedBarDisplay display;
+    CopyXmbSaves(browsing.browser, {"BLES00003-LOCKED"},
+                 CopyPlace{kUsbSavedata, nullptr, &setup.registry, true}, display);
+    CHECK(display.errors.size() == 1 && display.errors[0].find(kNotAllowed) != std::string::npos);
+    CHECK(!other.Exists(std::string(kUsbSavedata) + "/BLES00003-LOCKED"));
+    CHECK(setup.registry.folders.empty());
+    // The user's own backup comes back to the user as the sync would bring it.
+    setup.target = &kHere;
+    Browsing own(setup, other);
+    bool copied = false;
+    CopyXmbSaves(own.browser, {"BLES00003-LOCKED"},
+                 CopyPlace{kSavedata, nullptr, &setup.registry, false}, display, &copied);
+    CHECK(copied && HasCopy(other, kSavedata, "BLES00003-LOCKED", "locked"));
+}
+
+TEST(XmbCopyStopsWhenTheUsbDeviceIsFull)
+{
+    Setup setup;
+    PutSaves(setup.console);
+    setup.Run();
+    TestConsole other;
+    other.MakeDirectories(kUsbSavedata);
+    other.SetFreeBytes(4);
+    Browsing browsing(setup, other);
+    ScriptedBarDisplay display;
+    bool copied = true;
+    const Notice notice =
+        CopyXmbSaves(browsing.browser, kBothSaves,
+                     CopyPlace{kUsbSavedata, nullptr, &setup.registry, true}, display, &copied);
+    CHECK(display.errors ==
+          std::vector<std::string>{"There is not enough free space on the USB device."});
+    CHECK(notice.text.empty() && !copied && display.closed);
+    CHECK(other.List(kUsbSavedata).empty());
+    // With room for both, both go.
+    other.SetFreeBytes(1024 * 1024);
+    CHECK_EQUAL(std::string("Copy completed."),
+                CopyXmbSaves(browsing.browser, kBothSaves,
+                             CopyPlace{kUsbSavedata, nullptr, &setup.registry, true}, display)
+                    .text);
+}
+
+TEST(XmbCopyStopsAtAnErrorAndLeavesNoSaveBehind)
+{
+    Setup setup;
+    PutSaves(setup.console);
+    setup.Run();
+    TestConsole other;
+    other.MakeDirectories(kOtherSavedata);
+    Browsing browsing(setup, other);
+    setup.cloud.DamageDownloads(true);
+    ScriptedBarDisplay display;
+    const Notice notice =
+        CopyXmbSaves(browsing.browser, kBothSaves,
+                     CopyPlace{kOtherSavedata, &kHere, &setup.registry, false}, display);
+    CHECK(display.errors ==
+          std::vector<std::string>{"An error occurred during the copy operation."});
+    CHECK(notice.text.empty());
+    CHECK(other.List(kOtherSavedata).empty());
+    CHECK_EQUAL(0u, display.steps);
+    // A save that cannot be written once downloaded is not registered, nor left half there.
+    setup.cloud.DamageDownloads(false);
+    const std::string gone = "/dev_hdd0/home/00000003/savedata";
+    ScriptedBarDisplay unwritable;
+    CopyXmbSaves(browsing.browser, kBothSaves, CopyPlace{gone, &kHere, &setup.registry, false},
+                 unwritable);
+    CHECK(unwritable.errors ==
+          std::vector<std::string>{"An error occurred during the copy operation."});
+    CHECK(setup.registry.folders.empty());
+    CHECK(!other.Exists(gone + "/BLES00001-SAVE"));
+    // A place that is not there is an error too, before anything is downloaded.
+    ScriptedBarDisplay nowhere;
+    CopyXmbSaves(browsing.browser, kBothSaves,
+                 CopyPlace{std::string(), nullptr, &setup.registry, false}, nowhere);
+    CHECK(nowhere.errors ==
+          std::vector<std::string>{"An error occurred during the copy operation."});
+}
+
+TEST(XmbCopyAsksBeforeItStopsAndGoesOnOnNo)
+{
+    Setup setup;
+    PutSaves(setup.console);
+    setup.Run();
+    TestConsole other;
+    other.MakeDirectories(kUsbSavedata);
+    Browsing browsing(setup, other);
+    ScriptedBarDisplay goOn;
+    goOn.stopAtStep = 1;
+    goOn.answer = Answer::No;
+    CHECK_EQUAL(std::string("Copy completed."),
+                CopyXmbSaves(browsing.browser, kBothSaves,
+                             CopyPlace{kUsbSavedata, nullptr, &setup.registry, true}, goOn)
+                    .text);
+    CHECK(goOn.questions == std::vector<std::string>{"Do you want to cancel the copy operation?"});
+    CHECK(goOn.resumed == 1 && goOn.filled == 100);
+    CHECK(HasCopy(other, kUsbSavedata, "BLUS00002-AUTO", "data-2"));
+
+    TestConsole stopped;
+    stopped.MakeDirectories(kUsbSavedata);
+    Browsing there(setup, stopped);
+    ScriptedBarDisplay stop;
+    stop.stopAtStep = 1;
+    stop.answer = Answer::Yes;
+    const Notice notice = CopyXmbSaves(
+        there.browser, kBothSaves, CopyPlace{kUsbSavedata, nullptr, &setup.registry, true}, stop);
+    // The save copied before the question stays; the rest is not copied, and nothing more said.
+    CHECK(notice.text.empty() && stop.closed && stop.questions.size() == 1);
+    CHECK(HasCopy(stopped, kUsbSavedata, "BLES00001-SAVE", "data-1"));
+    CHECK(!stopped.Exists(std::string(kUsbSavedata) + "/BLUS00002-AUTO"));
+}
+
+TEST(XmbUploadCopiesTheUsersSavesToTheCloudWithBasesTheNextSyncKeeps)
+{
+    Setup setup;
+    PutSaves(setup.console);
+    Browsing browsing(setup, setup.console);
+    ScriptedBarDisplay display;
+    bool uploaded = false;
+    const Notice notice = UploadXmbSaves(browsing.browser, kBothSaves, {}, display, &uploaded);
+    CHECK_EQUAL(std::string("Copy completed."), notice.text);
+    CHECK(uploaded && display.closed && display.filled == 100 && display.errors.empty());
+    CHECK(display.messages == std::vector<std::string>{kCopying});
+    for (const std::string &name : kBothSaves)
+    {
+        const SaveBase *base = browsing.state.Find(name);
+        CHECK(base != nullptr && !setup.ArchiveId(name).empty() &&
+              base->fileId == setup.ArchiveId(name));
+    }
+    // The user's own saves, not kept in the cloud only: every console's sync takes them.
+    CHECK(!setup.cloud.CloudOnly(setup.ArchiveId("BLES00001-SAVE")));
+    // The next sync finds each save as its base: nothing to move, nothing to ask.
+    const int creates = setup.cloud.Creates();
+    const int updates = setup.cloud.Updates();
+    const int downloads = setup.cloud.Downloads();
+    setup.Run();
+    CHECK_EQUAL(creates, setup.cloud.Creates());
+    CHECK_EQUAL(updates, setup.cloud.Updates());
+    CHECK_EQUAL(downloads, setup.cloud.Downloads());
+    CHECK(setup.display.questions.empty());
+}
+
+TEST(XmbUploadReplacesTheCloudsSaveOfTheSameName)
+{
+    Setup setup;
+    PutSaves(setup.console);
+    setup.Run();
+    const std::string id = setup.ArchiveId("BLES00001-SAVE");
+    // Played on, as the user then copies it to the cloud from the XMB rather than syncing.
+    setup.console.Put(std::string(kSave) + "/DATA.BIN", "played on", kChanged);
+    Browsing browsing(setup, setup.console);
+    ScriptedBarDisplay display;
+    CHECK_EQUAL(
+        std::string("Copy completed."),
+        UploadXmbSaves(browsing.browser, {"BLES00001-SAVE"}, {"BLES00001-SAVE"}, display).text);
+    CHECK_EQUAL(id, setup.ArchiveId("BLES00001-SAVE"));
+    bool played = false;
+    for (const TarFile &file : setup.Archive("BLES00001-SAVE"))
+    {
+        played = played || (file.name == "DATA.BIN" && file.content == "played on");
+    }
+    CHECK(played);
+    const int updates = setup.cloud.Updates();
+    setup.Run();
+    CHECK_EQUAL(updates, setup.cloud.Updates());
+    CHECK(setup.display.questions.empty());
+}
+
+TEST(XmbUploadRefusesACopyProtectedSaveAndGoesOn)
+{
+    Setup setup;
+    const SaveOwner owner = TestOwner(1, 'a', "0123456789abcdef");
+    setup.console.Put(std::string(kSavedata) + "/BLES00003-LOCKED/PARAM.SFO",
+                      MakeSfo(SaveTexts{"Locked", std::string(), std::string()}, owner, 1),
+                      kWritten);
+    setup.console.Put(std::string(kSavedata) + "/BLUS00002-AUTO/DATA.BIN", "data-2", kWritten);
+    Browsing browsing(setup, setup.console);
+    ScriptedBarDisplay display;
+    bool uploaded = false;
+    const Notice notice = UploadXmbSaves(browsing.browser, {"BLES00003-LOCKED", "BLUS00002-AUTO"},
+                                         {}, display, &uploaded);
+    CHECK(display.errors.size() == 1 && display.errors[0].find(kNotAllowed) != std::string::npos &&
+          display.errors[0].find("Locked") != std::string::npos);
+    CHECK(setup.ArchiveId("BLES00003-LOCKED").empty());
+    CHECK(!setup.ArchiveId("BLUS00002-AUTO").empty());
+    CHECK(uploaded && notice.text == "Copy completed." && display.filled == 100);
+    // Every save refused: nothing more said, as a copy whose every save was refused.
+    ScriptedBarDisplay refused;
+    CHECK(UploadXmbSaves(browsing.browser, {"BLES00003-LOCKED"}, {}, refused).text.empty());
+}
+
+TEST(XmbUploadRefusesASaveTheCloudGotAfterTheListsAndTheUserDidNotChooseToReplace)
+{
+    Setup setup;
+    PutSaves(setup.console);
+    // The XMB's lists were written before the cloud got this save, so its page asked nothing.
+    setup.Run();
+    const std::string id = setup.ArchiveId("BLES00001-SAVE");
+    const std::string archive = setup.cloud.Items().at(id).content;
+    setup.console.Put(std::string(kSave) + "/DATA.BIN", "played on", kChanged);
+    setup.console.Put(std::string(kSavedata) + "/BLES00004-NEW/DATA.BIN", "new", kWritten);
+    Browsing browsing(setup, setup.console);
+    ScriptedBarDisplay display;
+    bool uploaded = false;
+    const Notice notice = UploadXmbSaves(browsing.browser, {"BLES00001-SAVE", "BLES00004-NEW"}, {},
+                                         display, &uploaded);
+    // Refused with the system's same-name text; the rest of the batch goes on.
+    CHECK(display.errors.size() == 1 && display.errors[0].find(kSameName) != std::string::npos);
+    CHECK_EQUAL(id, setup.ArchiveId("BLES00001-SAVE"));
+    CHECK(setup.cloud.Items().at(id).content == archive);
+    CHECK(!setup.ArchiveId("BLES00004-NEW").empty());
+    CHECK(uploaded && notice.text == "Copy completed." && display.filled == 100);
+}
+
+TEST(XmbUploadNeverCopiesTheAppsOwnSave)
+{
+    Setup setup;
+    PutSaves(setup.console);
+    Browsing browsing(setup, setup.console);
+    CHECK(browsing.browser.Upload(kOwnSave) == Uploaded::NotAllowed);
+    ScriptedBarDisplay display;
+    bool uploaded = true;
+    CHECK(UploadXmbSaves(browsing.browser, {kOwnSave}, {}, display, &uploaded).text.empty());
+    CHECK(!uploaded && display.errors.size() == 1 &&
+          display.errors[0].find(kNotAllowed) != std::string::npos);
+    CHECK(setup.ArchiveId(kOwnSave).empty());
+}
+
+TEST(XmbUploadStopsAtASaveTheConsoleNoLongerHas)
+{
+    Setup setup;
+    PutSaves(setup.console);
+    Browsing browsing(setup, setup.console);
+    ScriptedBarDisplay display;
+    bool uploaded = true;
+    const Notice notice = UploadXmbSaves(browsing.browser, {"BLES00009-GONE", "BLUS00002-AUTO"}, {},
+                                         display, &uploaded);
+    CHECK(display.errors ==
+          std::vector<std::string>{"An error occurred during the copy operation."});
+    CHECK(notice.text.empty() && !uploaded && display.closed && display.steps == 0);
+    CHECK(setup.ArchiveId("BLUS00002-AUTO").empty());
+}
+
+TEST(XmbUploadAsksBeforeItStopsAndKeepsWhatWent)
+{
+    Setup setup;
+    PutSaves(setup.console);
+    Browsing browsing(setup, setup.console);
+    ScriptedBarDisplay stop;
+    stop.stopAtStep = 1;
+    stop.answer = Answer::Yes;
+    bool uploaded = false;
+    const Notice notice = UploadXmbSaves(browsing.browser, kBothSaves, {}, stop, &uploaded);
+    CHECK(notice.text.empty() && stop.closed &&
+          stop.questions == std::vector<std::string>{"Do you want to cancel the copy operation?"});
+    CHECK(uploaded && !setup.ArchiveId(kBothSaves[0]).empty() &&
+          setup.ArchiveId(kBothSaves[1]).empty());
+}
+
+TEST(XmbDeleteOfSeveralTrashesEachTheConsoleLacksAndAsksNothing)
+{
+    Setup setup;
+    PutSaves(setup.console);
+    setup.Run();
+    {
+        // One on the console is kept, as the next sync would upload it again.
+        setup.DeleteSave("BLUS00002-AUTO");
+        Browsing here(setup, setup.console);
+        bool changed = false;
+        ScriptedBarDisplay display;
+        const Notice mixed = DeleteXmbSaves(here.browser, kBothSaves, display, &changed);
+        CHECK(changed);
+        // Under the system's words and a bar, as the Saved Data Utility deletes several.
+        CHECK(display.messages == std::vector<std::string>{kDeleting});
+        CHECK(display.filled == 100 && display.closed && display.questions.empty());
+        CHECK(display.errors.empty());
+        // Not every save went, so the system's words would not be true: only the kept one is told.
+        CHECK_EQUAL(std::string("BLES00001-SAVE is on this PS3; delete it there first, or the "
+                                "next sync uploads it again."),
+                    mixed.text);
+        CHECK(mixed.system.empty() && !mixed.problem);
+    }
+    TestConsole other;
+    other.MakeDirectories(kSavedata);
+    Browsing there(setup, other);
+    bool changed = false;
+    ScriptedBarDisplay display;
+    const Notice gone = DeleteXmbSaves(there.browser, {"BLES00001-SAVE"}, display, &changed);
+    CHECK(changed && !gone.problem);
+    // Every save went: only the system's "Delete completed.", as the Saved Data Utility ends one.
+    CHECK_EQUAL(std::string("Delete completed."), gone.text);
+    CHECK_EQUAL(std::string("{explore_plugin:msg_deleted}"), NotificationLine(gone));
+    CHECK(setup.display.questions.empty());
+    CHECK(setup.ArchiveId("BLES00001-SAVE").empty() && setup.ArchiveId("BLUS00002-AUTO").empty());
+}
+
+TEST(XmbDeleteOfSeveralStopsAtTheFirstErrorWithTheSystemsError)
+{
+    Setup setup;
+    PutSaves(setup.console);
+    setup.Run();
+    TestConsole other;
+    other.MakeDirectories(kSavedata);
+    const std::vector<std::string> three{"BLES00001-SAVE", "BLUS00002-AUTO", "BLES00001-SAVE2"};
+    setup.cloud.Store(TestCloudItem{"BLES00001-SAVE2.tar", setup.rootId, octetMime, MakeTar({})});
+    {
+        Browsing there(setup, other);
+        // The second trash gets no answer.
+        setup.cloud.FailTrashesAfter(1);
+        ScriptedBarDisplay display;
+        bool changed = false;
+        const Notice notice = DeleteXmbSaves(there.browser, three, display, &changed);
+        CHECK(display.errors ==
+              std::vector<std::string>{"An error occurred during the delete operation."});
+        // The save before the error stays gone, the one after it is not touched; nothing more
+        // is said.
+        CHECK(changed && display.closed && notice.text.empty() && notice.system.empty());
+        CHECK(setup.ArchiveId("BLES00001-SAVE").empty());
+        CHECK(!setup.ArchiveId("BLES00001-SAVE2").empty());
+        CHECK_EQUAL(1u, display.steps);
+    }
+}
+
+TEST(XmbDeleteOfAGameFolderKeepsWhatTheConsoleHasAndStopsAtAnError)
+{
+    Setup setup;
+    PutSaves(setup.console);
+    setup.Run();
+    const std::vector<std::string> game{"BLES00001-SAVE", "BLES00001-SAVE2"};
+    setup.cloud.Store(TestCloudItem{"BLES00001-SAVE2.tar", setup.rootId, octetMime, MakeTar({})});
+    {
+        // The game folder's Delete is a delete of its saves: the one this PS3 has is kept and told.
+        Browsing here(setup, setup.console);
+        ScriptedBarDisplay display;
+        bool changed = false;
+        const Notice notice = DeleteXmbSaves(here.browser, game, display, &changed);
+        CHECK(changed && display.errors.empty() && display.filled == 100);
+        CHECK(notice.text.find("BLES00001-SAVE is on this PS3") == 0);
+        CHECK(!setup.ArchiveId("BLES00001-SAVE").empty());
+        CHECK(setup.ArchiveId("BLES00001-SAVE2").empty());
+    }
+    // A trash that fails is the system's error, not a count that leaves it out.
+    TestConsole other;
+    other.MakeDirectories(kSavedata);
+    Browsing there(setup, other);
+    setup.cloud.FailTrashesAfter(0);
+    ScriptedBarDisplay display;
+    const Notice notice = DeleteXmbSaves(there.browser, {"BLES00001-SAVE"}, display);
+    CHECK(display.errors ==
+          std::vector<std::string>{"An error occurred during the delete operation."});
+    CHECK(notice.text.empty() && display.closed);
+    CHECK(!setup.ArchiveId("BLES00001-SAVE").empty());
+}
+
+TEST(XmbDeleteOfSeveralKeepsASaveTheConsoleHasAndStillStopsAtAnError)
+{
+    Setup setup;
+    PutSaves(setup.console);
+    setup.Run();
+    const std::vector<std::string> three{"BLES00001-SAVE", "BLES00001-SAVE2", "BLES00001-SAVE3"};
+    setup.cloud.Store(TestCloudItem{"BLES00001-SAVE2.tar", setup.rootId, octetMime, MakeTar({})});
+    setup.cloud.Store(TestCloudItem{"BLES00001-SAVE3.tar", setup.rootId, octetMime, MakeTar({})});
+    Browsing here(setup, setup.console);
+    // The first trash, the second save's, gets no answer.
+    setup.cloud.FailTrashesAfter(0);
+    ScriptedBarDisplay display;
+    const Notice notice = DeleteXmbSaves(here.browser, three, display);
+    // The save the console has is kept and passed as in a delete that ends well; after the error
+    // nothing more is said, as the system ends one.
+    CHECK(display.errors ==
+          std::vector<std::string>{"An error occurred during the delete operation."});
+    CHECK(notice.text.empty() && display.closed);
+    CHECK_EQUAL(1u, display.steps);
+    CHECK(!setup.ArchiveId("BLES00001-SAVE").empty() &&
+          !setup.ArchiveId("BLES00001-SAVE3").empty());
+}
+
+TEST(DriveTrashAnswerNotFoundIsAFileOutOfTheCloudAndOnlyThere)
+{
+    CHECK(TrashLeftFileOut(200) && TrashLeftFileOut(204));
+    // Deleted for good since the app listed it: out of the cloud all the same.
+    CHECK(TrashLeftFileOut(kHttpNotFound));
+    CHECK(!TrashLeftFileOut(403) && !TrashLeftFileOut(500) && !TrashLeftFileOut(-1));
+    // To any other request, not found is no success.
+    CHECK(!HttpSucceeded(kHttpNotFound) && HttpSucceeded(200) && !HttpSucceeded(301));
+}
+
+TEST(XmbDeleteOfSeveralCountsASaveGoneFromTheCloudAsDeletedAndGoesOn)
+{
+    Setup setup;
+    PutSaves(setup.console);
+    setup.Run();
+    TestConsole other;
+    other.MakeDirectories(kSavedata);
+    const std::vector<std::string> three{"BLES00001-SAVE", "BLUS00002-AUTO", "BLES00001-SAVE2"};
+    setup.cloud.Store(TestCloudItem{"BLES00001-SAVE2.tar", setup.rootId, octetMime, MakeTar({})});
+    // Gone since the XMB listed it, before the app listed the cloud.
+    setup.cloud.Delete(setup.ArchiveId("BLUS00002-AUTO"));
+    Browsing there(setup, other);
+    ScriptedBarDisplay display;
+    bool changed = false;
+    const Notice notice = DeleteXmbSaves(there.browser, three, display, &changed);
+    CHECK(display.errors.empty() && display.filled == 100 && display.closed);
+    CHECK(changed);
+    CHECK_EQUAL(std::string("Delete completed."), notice.text);
+    CHECK(setup.ArchiveId("BLES00001-SAVE").empty() && setup.ArchiveId("BLES00001-SAVE2").empty());
+
+    // Deleted for good after the app listed it, which Drive answers "not found": deleted too.
+    setup.cloud.Store(TestCloudItem{"BLES00001-SAVE3.tar", setup.rootId, octetMime, MakeTar({})});
+    {
+        Browsing listed(setup, other);
+        setup.cloud.Delete(setup.ArchiveId("BLES00001-SAVE3"));
+        ScriptedBarDisplay afterListing;
+        const Notice deleted =
+            DeleteXmbSaves(listed.browser, {"BLES00001-SAVE3"}, afterListing, &changed);
+        CHECK(afterListing.errors.empty());
+        CHECK_EQUAL(std::string("Delete completed."), deleted.text);
+    }
+    // Gone, but this PS3 has it: told as a save the console has, as the next sync uploads it.
+    {
+        Browsing here(setup, setup.console);
+        ScriptedBarDisplay onConsole;
+        bool keptChanged = false;
+        const Notice kept =
+            DeleteXmbSaves(here.browser, {"BLES00001-SAVE"}, onConsole, &keptChanged);
+        CHECK(onConsole.errors.empty() && keptChanged);
+        CHECK_EQUAL(std::string("BLES00001-SAVE is on this PS3; delete it there first, or the "
+                                "next sync uploads it again."),
+                    kept.text);
+    }
+
+    // Only gone ones: deleted all the same, and the lists are to show them gone.
+    Browsing again(setup, other);
+    ScriptedBarDisplay goneOnly;
+    bool goneChanged = false;
+    const Notice none = DeleteXmbSaves(again.browser, kBothSaves, goneOnly, &goneChanged);
+    CHECK(goneOnly.errors.empty() && goneChanged);
+    CHECK_EQUAL(std::string("Delete completed."), none.text);
+}
+
+TEST(XmbDeleteOfSeveralStopsOnTheBackButtonWithoutAQuestion)
+{
+    Setup setup;
+    PutSaves(setup.console);
+    setup.Run();
+    TestConsole other;
+    other.MakeDirectories(kSavedata);
+    Browsing there(setup, other);
+    ScriptedBarDisplay stop;
+    stop.stopAtStep = 1;
+    bool changed = false;
+    const Notice notice = DeleteXmbSaves(there.browser, kBothSaves, stop, &changed);
+    // As the system's: the save gone before the stop stays gone, and nothing more is said.
+    CHECK(changed && stop.closed && stop.questions.empty());
+    CHECK(notice.text.empty() && notice.system.empty());
+    CHECK(setup.ArchiveId("BLES00001-SAVE").empty() && !setup.ArchiveId("BLUS00002-AUTO").empty());
 }

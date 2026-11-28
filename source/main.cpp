@@ -50,6 +50,7 @@
 #include "net/HttpClient.h"
 #include "app/CloudSaveText.h"
 #include "app/Cobra.h"
+#include "app/CancelHintRequest.h"
 #include "app/ConsoleStorage.h"
 #include "app/ConsoleIdentity.h"
 #include "app/ConsoleSettings.h"
@@ -90,7 +91,6 @@ GoogleDrive drive(http, googleAuth, parallelUploads, MakeTransferBar());
 // The app thread and the main thread both use this flag.
 std::atomic<int> exitapp(0);
 
-SyncDialog syncDialog(exitapp);
 const SystemClock systemClock;
 NetworkStart networkStart(exitapp);
 
@@ -114,6 +114,13 @@ const char notificationRequest[] = "/dev_hdd0/tmp/owns_notify";
 // The file the launcher plugin registers downloaded save folders from, a full path a line, as
 // plugin/launcher reads it; the system's saved data list shows a save only once it is registered.
 const char saveRegisterRequest[] = "/dev_hdd0/tmp/owns_register";
+// The file the launcher plugin gives the copy's and delete's bar the system's "Cancel" from, as
+// plugin/launcher reads it.
+const char cancelHintRequest[] = "/dev_hdd0/tmp/owns_cancel_hint";
+// The dialog's hard disk, for its ask for "Cancel".
+ConsoleStorage dialogStorage;
+CancelHintRequest cancelHint(dialogStorage, cancelHintRequest);
+SyncDialog syncDialog(exitapp, cancelHint);
 // Whether the launcher plugin runs, and so can show notifications: it is set up unchanged since
 // the console started, and has taken every notification so far.
 bool launcherRuns = false;
@@ -452,8 +459,8 @@ void refreshXmb(ConsoleStorage &storage, const std::string &profile, const std::
         SyncState state(stateFile(profile), stateBackup(profile));
         state.Load();
         DownloadRegistry registry(storage);
-        SaveBrowser browser(drive, state, storage, registry, syncDialog, folderId, savedata,
-                            profileMarkerSave, profile, target);
+        SaveBrowser browser(drive, state, storage, registry, folderId, savedata, profileMarkerSave,
+                            profile, target);
         // A user who has never synced has no backup folder, and so no saves to list.
         if (!folderId.empty() && !browser.Refresh())
         {
@@ -464,63 +471,73 @@ void refreshXmb(ConsoleStorage &storage, const std::string &profile, const std::
     // A row needs webMAN to run its script, and Cobra to load the plugin that starts the app.
     FileStatus proxy;
     const bool rowsRun = storage.Status(webmanProxy, proxy) && CobraRuns();
-    // Not known, the storage's use is left out rather than kept from a run long gone.
-    std::string storageUse;
-    unsigned long long used = 0;
-    unsigned long long total = 0;
-    if (signedIn && drive.StorageUse(used, total))
+    // Not known, the storage's free space and the account are left out rather than kept from a
+    // run long gone.
+    std::string freeSpace;
+    std::string account;
+    DriveAccount about;
+    if (signedIn && drive.Account(about))
     {
-        storageUse = ShownStorageUse(used, total);
+        freeSpace = ShownFreeSpace(about.used, about.total);
+        account = ShownAccount(about.displayName, about.emailAddress);
     }
     // Without the file, as before the user chose a view, the default one is listed.
     std::string view;
     storage.Read(appPath + xmbViewFile, view);
-    WriteXmbLists(storage, xmbPlace,
-                  MakeXmbLists(xmbPlace, signedIn, rowsRun, storageUse, games, ParseXmbView(view)));
+    WriteXmbLists(
+        storage, xmbPlace,
+        MakeXmbLists(xmbPlace, signedIn, rowsRun, freeSpace, games, ParseXmbView(view), account));
     debugPrintf("refreshXmb: the lists took %ld s\n",
                 static_cast<long>(systemClock.Seconds() - started));
 }
 
 /**
- * Does what the XMB asked of a save in the cloud.
+ * Does what the XMB asked of saves: copies saves in the cloud to a user or a USB device, or moves
+ * them to the Drive trash, or copies the logged-in user's saves to the cloud.
+ * @param storage the console's disks
+ * @param browser the saves in the cloud, listed already, for the logged-in user
+ * @param registry where the hard disk's save folders the copy writes are registered
+ * @param batch what was asked, and of which saves
+ * @param savedata the logged-in user's savedata directory
  * @param changed receives whether the XMB's lists need an update
+ * @param listed receives whether the browser lists the cloud as it is after the action
  * @return what came of it, as the user is told it; empty when a dialog told it
  */
-Notice runSaveAction(SaveBrowser &browser, XmbSaveAction what, const std::string &name,
-                     bool &changed)
+Notice runBatchAction(ConsoleStorage &storage, SaveBrowser &browser, SaveRegistry &registry,
+                      const XmbBatch &batch, const std::string &savedata, bool &changed,
+                      bool &listed)
 {
-    switch (what)
+    listed = true;
+    if (batch.action == XmbBatchAction::Delete)
     {
-    case XmbSaveAction::Download:
-        return DownloadXmbSave(browser, name, &changed);
-    case XmbSaveAction::Information:
+        return DeleteXmbSaves(browser, batch.names, syncDialog, &changed);
+    }
+    if (batch.action == XmbBatchAction::Upload)
     {
-        const std::string information = XmbSaveInformation(browser, name);
-        if (information.empty())
-        {
-            // The next update leaves the gone save out.
-            changed = true;
-            return XmbSaveGone(name);
-        }
-        syncDialog.ShowInfo(information);
-        return Result(std::string());
+        const Notice notice =
+            UploadXmbSaves(browser, batch.names, batch.overwrites, syncDialog, &changed);
+        // The lists are made from the browser's listing, which then has the saves that went;
+        // unlisted, the lists are made from the cloud's own listing at the end of the run.
+        listed = !changed || browser.Refresh();
+        return notice;
     }
-    case XmbSaveAction::Delete:
-        return DeleteXmbSave(browser, name, &changed);
-    }
-    return Result(std::string());
-}
-
-/**
- * Does what the XMB asked of a game's saves in the cloud.
- * @param changed receives whether the XMB's lists need an update
- * @return what came of it, as the user is told it
- */
-Notice runGameAction(SaveBrowser &browser, XmbGameAction what, const std::string &titleId,
-                     bool &changed)
-{
-    return what == XmbGameAction::DownloadAll ? DownloadXmbGame(browser, titleId, &changed)
-                                              : DeleteXmbGame(browser, titleId, &changed);
+    const std::string destination = MakeCopySavedata(storage, batch);
+    const bool own = destination == savedata;
+    const bool usb = batch.action == XmbBatchAction::CopyToUsb;
+    // Another user's copies are made that user's, as this user's downloads are made this user's;
+    // a USB device keeps saves as they are, as the system copies them there.
+    const std::optional<SaveTarget> otherTarget =
+        own || usb || destination.empty() ? std::nullopt : ReadSaveTarget(batch.destination);
+    // The system registers only the hard disk's save folders. The user's own savedata takes the
+    // browser's target and registry.
+    NoSaveRegistry usbRegistry;
+    const CopyPlace place{destination, otherTarget ? &*otherTarget : nullptr,
+                          usb ? static_cast<SaveRegistry *>(&usbRegistry) : &registry, usb};
+    bool copied = false;
+    const Notice notice = CopyXmbSaves(browser, batch.names, place, syncDialog, &copied);
+    // The lists show how each save is on this user's part of the console only.
+    changed = own && copied;
+    return notice;
 }
 
 /**
@@ -551,19 +568,15 @@ Notice runXmbAction(ConsoleStorage &storage, const std::string &profile,
         return runSync(storage, profile, savedata, target, listing);
     }
     std::string folderId;
-    XmbSaveAction what = XmbSaveAction::Download;
-    std::string name;
-    XmbGameAction gameWhat = XmbGameAction::DownloadAll;
-    std::string titleId;
-    const bool isSave = ReadXmbSaveAction(action, what, name);
-    const bool isGame = !isSave && ReadXmbGameAction(action, gameWhat, titleId);
-    const bool picks = isSave || isGame;
+    XmbBatch batch;
+    const bool picks = ReadXmbBatch(action, batch);
     if (action != xmbUsbImport && !picks)
     {
         return Result(std::string());
     }
-    // An import creates the folder when it is missing, so that saves can go into it.
-    if (!findBackupFolder(!picks, folderId))
+    // An import and an upload create the folder when it is missing, so that saves can go into it.
+    const bool uploads = !picks || batch.action == XmbBatchAction::Upload;
+    if (!findBackupFolder(uploads, folderId))
     {
         return Problem(driveFailureMessage());
     }
@@ -576,8 +589,8 @@ Notice runXmbAction(ConsoleStorage &storage, const std::string &profile,
         return importUsbSaves(storage, state, profile, folderId);
     }
     DownloadRegistry registry(storage);
-    SaveBrowser browser(drive, state, storage, registry, syncDialog, folderId, savedata,
-                        profileMarkerSave, profile, target);
+    SaveBrowser browser(drive, state, storage, registry, folderId, savedata, profileMarkerSave,
+                        profile, target);
     if (folderId.empty())
     {
         return Result("There are no saves in the cloud.", "{explore_plugin:msg_error_no_savedata}");
@@ -587,15 +600,22 @@ Notice runXmbAction(ConsoleStorage &storage, const std::string &profile,
         return Problem(driveFailureMessage());
     }
     bool changed = false;
-    const Notice picked = isGame ? runGameAction(browser, gameWhat, titleId, changed)
-                                 : runSaveAction(browser, what, name, changed);
-    // Kept as it was, or only asked about, the save shows as the lists have it.
+    bool listed = true;
+    const Notice picked =
+        runBatchAction(storage, browser, registry, batch, savedata, changed, listed);
+    // Nothing copied to this user, moved to the trash or copied to the cloud: the saves show as the
+    // lists have them.
     if (!changed)
     {
         listing.listsCurrent = true;
         return picked;
     }
-    // A download leaves the cloud as it was, and the browser knows of a save it moved to the trash.
+    if (!listed)
+    {
+        return picked;
+    }
+    // A copy leaves the cloud as it was, the browser knows of a save it moved to the trash, and it
+    // listed the cloud anew after an upload.
     // Telling how each save is on the console reads them, which takes a while.
     syncDialog.ShowWaiting("Updating the list...");
     listing.games = XmbGames(browser, storage, savedata, ReadDateStyle());
@@ -672,6 +692,8 @@ void setUpLauncher(ConsoleStorage &storage)
  */
 void runApp()
 {
+    // An ask a run cut short left would give another dialog "Cancel".
+    cancelHint.Withdraw();
     // It needs no network or user, so a run that stops early does it too.
     ConsoleStorage consoleStorage;
     setUpLauncher(consoleStorage);

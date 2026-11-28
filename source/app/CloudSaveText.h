@@ -28,19 +28,37 @@ struct DateStyle
 std::string ShownSize(unsigned long long bytes);
 
 /**
- * How full the Google storage is, in numbers alone, so it reads alike in every language.
+ * The Google storage's free space and size, in numbers alone, as the Saved Data Utility's Online
+ * Storage row and its Information show its own ("Free Space").
  * @param used the bytes in use
  * @param total the storage's size; 0 when it has no limit
- * @return such as "3.2 GB / 15 GB", or "850 MB / 15 GB"; the used size alone without a limit
+ * @return such as "11.8 GB / 15 GB", or "850 MB / 15 GB"; empty without a limit, as no free
+ *         space is known then
  */
-std::string ShownStorageUse(unsigned long long used, unsigned long long total);
+std::string ShownFreeSpace(unsigned long long used, unsigned long long total);
+
+/**
+ * An address with its local part hidden but its first and last letters, as the Google account
+ * line shows it: "m•••l@gmail.com"; a local part of one or two letters keeps its first alone,
+ * "m•••@gmail.com". The domain stays whole.
+ * @param address the account's address, UTF-8
+ * @return empty for an empty address
+ */
+std::string MaskedEmail(const std::string &address);
+
+/**
+ * The signed-in Google account as the app's folder row shows it under its title: the account's
+ * name and its masked address, "Name (m•••l@gmail.com)"; the masked address alone without a
+ * name; the name alone without an address.
+ */
+std::string ShownAccount(const std::string &displayName, const std::string &address);
 
 /**
  * Drive's time of a change in local time, the way the console shows dates.
  * @param modified UTC, such as "2026-11-14T10:56:21.672Z"
  * @param style the console's date and time settings
- * @return such as "28/2/2024 11:33 PM", as the console writes it without leading zeros; the time
- * as it is when it is not in Drive's form
+ * @return such as "28/2/2024  11:33 PM", as the console writes it: no leading zeros, two spaces
+ * before the time; the time as it is when it is not in Drive's form
  */
 std::string ShownTime(const std::string &modified, const DateStyle &style);
 
@@ -58,8 +76,8 @@ std::string ShownDetail(const std::string &detail);
 std::string FitInDialog(const std::string &head, const std::string &middle,
                         const std::string &tail);
 
-/** What loading a save came to, as the user reads it. */
-Notice ShownResult(const std::string &name, LoadResult result);
+/** The system's words for saves deleted: explore_plugin's msg_deleted, "Delete completed.". */
+const char deletedNotice[] = "{explore_plugin:msg_deleted}";
 
 /** What deleting a save from the cloud came to, as the user reads it. */
 Notice ShownResult(const std::string &name, RemoveResult result);

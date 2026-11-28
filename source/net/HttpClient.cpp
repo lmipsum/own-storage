@@ -3,6 +3,7 @@
 
 #include "app/Paths.h"
 #include "app/DebugLog.h"
+#include "net/HttpStatus.h"
 
 #include <cstdio>
 #include <strings.h>
@@ -227,5 +228,5 @@ std::string HttpClient::Escape(const std::string &text)
 
 bool HttpClient::Succeeded(long status)
 {
-    return status >= 200 && status < 300;
+    return HttpSucceeded(status);
 }

@@ -3,6 +3,8 @@
 
 #include "sync/GameName.h"
 
+#include <algorithm>
+#include <cstddef>
 #include <iomanip>
 #include <sstream>
 
@@ -28,6 +30,8 @@ const long kLastYear = 3000;
 const int kMinutesPerHour = 60;
 const int kMinutesPerDay = 24 * kMinutesPerHour;
 const int kHalfDayHours = 12;
+// What the console puts between a save's date and its time.
+const char kDateTimeSeparator[] = "  ";
 
 /** Days since 1970-01-01 of a date of the Gregorian calendar (H. Hinnant's days_from_civil). */
 long DaysFromCivil(long year, int month, int day)
@@ -123,10 +127,69 @@ std::string ShownStorageSize(unsigned long long bytes)
 }
 } // namespace
 
-std::string ShownStorageUse(unsigned long long used, unsigned long long total)
+std::string ShownFreeSpace(unsigned long long used, unsigned long long total)
 {
-    return total == 0 ? ShownStorageSize(used)
-                      : ShownStorageSize(used) + " / " + ShownStorageSize(total);
+    if (total == 0)
+    {
+        return std::string();
+    }
+    return ShownStorageSize(used < total ? total - used : 0) + " / " + ShownStorageSize(total);
+}
+
+namespace
+{
+// What stands for the hidden letters of an address: U+2022, which the XMB's fonts have.
+const char kHiddenLetters[] = "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2";
+
+/** Where the UTF-8 character after the one at an index starts. */
+std::size_t NextCharacter(const std::string &text, std::size_t at)
+{
+    ++at;
+    while (at < text.size() && (static_cast<unsigned char>(text[at]) & 0xC0) == 0x80)
+    {
+        ++at;
+    }
+    return at;
+}
+
+/** Where the last UTF-8 character before an end starts. */
+std::size_t LastCharacter(const std::string &text, std::size_t end)
+{
+    std::size_t at = end;
+    while (at > 0 && (static_cast<unsigned char>(text[--at]) & 0xC0) == 0x80)
+    {
+    }
+    return at;
+}
+} // namespace
+
+std::string MaskedEmail(const std::string &address)
+{
+    if (address.empty())
+    {
+        return std::string();
+    }
+    const std::size_t at = address.rfind('@');
+    const std::size_t localEnd = at == std::string::npos ? address.size() : at;
+    const std::size_t firstEnd = NextCharacter(address, 0);
+    std::string masked = address.substr(0, std::min(firstEnd, localEnd)) + kHiddenLetters;
+    const std::size_t lastStart = LastCharacter(address, localEnd);
+    // Two letters or fewer keep their first alone, so that none is left whole.
+    if (localEnd > 0 && lastStart >= firstEnd && NextCharacter(address, firstEnd) < localEnd)
+    {
+        masked += address.substr(lastStart, localEnd - lastStart);
+    }
+    return masked + address.substr(localEnd);
+}
+
+std::string ShownAccount(const std::string &displayName, const std::string &address)
+{
+    const std::string masked = MaskedEmail(address);
+    if (displayName.empty() || masked.empty())
+    {
+        return displayName.empty() ? masked : displayName;
+    }
+    return displayName + " (" + masked + ")";
 }
 
 std::string ShownTime(const std::string &modified, const DateStyle &style)
@@ -179,12 +242,12 @@ std::string ShownTime(const std::string &modified, const DateStyle &style)
     {
         const long shownHour =
             localHour % kHalfDayHours == 0 ? kHalfDayHours : localHour % kHalfDayHours;
-        text << ' ' << shownHour << ':' << std::setw(2) << localMinute
+        text << kDateTimeSeparator << shownHour << ':' << std::setw(2) << localMinute
              << (localHour < kHalfDayHours ? " AM" : " PM");
     }
     else
     {
-        text << ' ' << localHour << ':' << std::setw(2) << localMinute;
+        text << kDateTimeSeparator << localHour << ':' << std::setw(2) << localMinute;
     }
     return text.str();
 }
@@ -208,29 +271,12 @@ std::string FitInDialog(const std::string &head, const std::string &middle, cons
     return head + CutText(middle, used < kDialogTextBytes ? kDialogTextBytes - used : 0) + tail;
 }
 
-Notice ShownResult(const std::string &name, LoadResult result)
-{
-    switch (result)
-    {
-    case LoadResult::Loaded:
-        return Result(name + " is downloaded.", "{system_plugin:msg_download_complete}");
-    case LoadResult::LoadedNotResigned:
-        return Result(name + " is downloaded as it was: it could not be made this user's.");
-    case LoadResult::AlreadyThere:
-        return Result(name + " is on this PS3 already.");
-    case LoadResult::Kept:
-        return Result(name + " stays as it is on this PS3.");
-    default:
-        return Problem(name + " could not be loaded.");
-    }
-}
-
 Notice ShownResult(const std::string &name, RemoveResult result)
 {
     switch (result)
     {
     case RemoveResult::Removed:
-        return Result(name + " is in the Drive trash now.", "{explore_plugin:msg_deleted}");
+        return Result(name + " is in the Drive trash now.", deletedNotice);
     case RemoveResult::OnConsole:
         return Result(name +
                       " is on this PS3; delete it there first, or the next sync uploads it again.");

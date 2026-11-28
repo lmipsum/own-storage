@@ -163,3 +163,20 @@ void ConsoleStorage::MakeDirectory(const std::string &path)
 {
     sysFsMkdir(path.c_str(), kDirectoryMode);
 }
+
+void ConsoleStorage::RemoveDirectory(const std::string &path)
+{
+    sysFsRmdir(path.c_str());
+}
+
+bool ConsoleStorage::FreeBytes(const std::string &directory, unsigned long long &bytes) const
+{
+    u32 blockBytes = 0;
+    u64 freeBlocks = 0;
+    if (sysFsGetFreeSize(directory.c_str(), &blockBytes, &freeBlocks) != 0)
+    {
+        return false;
+    }
+    bytes = static_cast<unsigned long long>(blockBytes) * freeBlocks;
+    return true;
+}

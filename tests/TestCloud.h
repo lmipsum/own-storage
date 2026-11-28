@@ -31,10 +31,14 @@ class TestCloud : public CloudStorage
     void FailSearches(bool fail);
     /** Makes every download from now on arrive with a byte too many, or whole again. */
     void DamageDownloads(bool damage);
+    /** Every move to the trash after this many more fails, as a request without an answer. */
+    void FailTrashesAfter(int trashesBefore);
     /** The create after this many more creates is done, but its answer is lost. */
     void LoseAnswerOfCreate(int createsBefore);
     /** How many folders and files were created. */
     int Creates() const;
+    /** How many files were downloaded. */
+    int Downloads() const;
     /** How many stored files were overwritten. */
     int Updates() const;
     /** What the cloud shows about a file; empty when nothing was given. */
@@ -68,7 +72,10 @@ class TestCloud : public CloudStorage
     Json UploadFile(const std::string &path, const FileToStore &file,
                     const std::string &mimeType) override;
     bool DownloadFile(const std::string &fileId, const std::string &localPath) override;
-    /** Takes the file away, as the trash hides it from every listing. */
+    /**
+     * Takes the file away, as the trash hides it from every listing; one gone already is out, as
+     * Drive's "not found" leaves it.
+     */
     bool TrashFile(const std::string &fileId) override;
     void QueueFile(const std::string &path, const PrepareFile &prepare, const Done &done) override;
     void RunQueue(const Stop &stop) override;
@@ -90,8 +97,10 @@ class TestCloud : public CloudStorage
     std::vector<std::function<void()>> m_queue;
     bool m_failSearches;
     bool m_damageDownloads;
+    int m_trashesUntilFailure;
     int m_createsUntilLostAnswer;
     int m_creates;
     int m_updates;
+    int m_downloads;
     int m_nextId;
 };

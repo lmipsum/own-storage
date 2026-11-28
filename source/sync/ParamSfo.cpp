@@ -20,9 +20,14 @@ const std::size_t kEntryDataOffset = 12;
 // A text value whose length counts the closing NUL, and one without a NUL.
 const std::uint32_t kUtf8Format = 0x0204;
 const std::uint32_t kRawUtf8Format = 0x0004;
+const std::uint32_t kIntegerFormat = 0x0404;
 const char kTitleKey[] = "TITLE";
 const char kSubtitleKey[] = "SUB_TITLE";
 const char kDetailKey[] = "DETAIL";
+// The save's attributes; the game sets NODUPLICATE (CELL_SAVEDATA_ATTR_NODUPLICATE) on a save the
+// system is not to copy.
+const char kAttributeKey[] = "ATTRIBUTE";
+const std::uint32_t kAttributeNoDuplicate = 1;
 // The save's owner: in PARAMS, the user's number twice, the console's PSID and the PSN account
 // id; the account id once more under ACCOUNT_ID.
 const char kParamsKey[] = "PARAMS";
@@ -178,4 +183,12 @@ bool WriteSfoOwner(std::string &sfo, const SaveOwner &owner)
     sfo.replace(params.offset + kParamsAccountId, kAccountIdSize, owner.accountId);
     sfo.replace(accountId.offset, kAccountIdSize, owner.accountId);
     return true;
+}
+
+bool ReadSfoCopyProtected(const std::string &sfo)
+{
+    SfoValue attribute;
+    return FindValue(sfo, kAttributeKey, sizeof kAttributeKey, attribute) &&
+           attribute.format == kIntegerFormat && attribute.length >= 4 &&
+           (ReadLittleEndian(sfo, attribute.offset, 4) & kAttributeNoDuplicate) != 0;
 }

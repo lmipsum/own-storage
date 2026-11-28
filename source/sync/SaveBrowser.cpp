@@ -7,12 +7,11 @@
 #include <algorithm>
 
 SaveBrowser::SaveBrowser(CloudStorage &cloud, SyncState &state, LocalStorage &storage,
-                         SaveRegistry &registry, SyncDisplay &display,
-                         const std::string &rootFolderId, const std::string &savedata,
-                         const std::string &ownSave, const std::string &workDirectory,
-                         const SaveTarget *target)
-    : m_state(state), m_display(display), m_cloud(cloud), m_scanner(storage, savedata, ownSave),
-      m_archives(cloud, state, storage, registry, display, savedata, ownSave, workDirectory,
+                         SaveRegistry &registry, const std::string &rootFolderId,
+                         const std::string &savedata, const std::string &ownSave,
+                         const std::string &workDirectory, const SaveTarget *target)
+    : m_state(state), m_cloud(cloud), m_scanner(storage, savedata, ownSave),
+      m_archives(cloud, state, storage, registry, m_noDisplay, savedata, ownSave, workDirectory,
                  target),
       m_rootFolderId(rootFolderId), m_ownSave(ownSave)
 {
@@ -90,35 +89,45 @@ SaveStatus SaveBrowser::Status(const std::string &name)
     return SaveStatus::Different;
 }
 
-LoadResult SaveBrowser::Load(const std::string &name)
+Copied SaveBrowser::Copy(const std::string &name, const CopyPlace &place)
 {
-    const SaveStatus status = Status(name);
-    if (status == SaveStatus::Same)
+    debugPrintf("SaveBrowser::Copy: %s\n", name.c_str());
+    return m_archives.Copy(name, Save(name), place);
+}
+
+Uploaded SaveBrowser::Upload(const std::string &name)
+{
+    const LocalSave save = m_scanner.ScanSave(name);
+    if (save.files.empty())
     {
-        return LoadResult::AlreadyThere;
+        return Uploaded::Failed;
     }
-    if (status == SaveStatus::Different)
+    // The app's own save is never copied to the cloud, as the sync leaves it too.
+    if (name == m_ownSave || m_archives.LocalCopyProtected(name))
     {
-        const std::string local = m_archives.LocalTexts(name).title;
-        const std::string game =
-            GameLabel(TitleId(name), local.empty() ? Save(name).texts.title : local);
-        if (m_display.Ask(game + ":\n" + name +
-                          " on this PS3 differs from the cloud's copy. Replace it with the "
-                          "cloud's copy?") != Answer::Yes)
+        return Uploaded::NotAllowed;
+    }
+    debugPrintf("SaveBrowser::Upload: %s\n", name.c_str());
+    bool stored = false;
+    m_archives.QueueUpload(
+        save, m_rootFolderId, Has(name) ? Save(name).fileId : std::string(), false,
+        [this, &save, &stored](const Json &item)
         {
-            return LoadResult::Kept;
-        }
-    }
-    debugPrintf("SaveBrowser::Load: %s\n", name.c_str());
-    switch (m_archives.Download(name, Save(name)))
-    {
-    case Downloaded::Done:
-        return LoadResult::Loaded;
-    case Downloaded::DoneNotResigned:
-        return LoadResult::LoadedNotResigned;
-    default:
-        return LoadResult::Failed;
-    }
+            if (!item.Has("id"))
+            {
+                return;
+            }
+            m_state.Record(save.name, SaveBase{item["id"].Str(), item["md5Checksum"].Str(),
+                                               save.fingerprint, false});
+            stored = true;
+        });
+    m_archives.UploadQueue({name});
+    return stored ? Uploaded::Done : Uploaded::Failed;
+}
+
+std::string SaveBrowser::LocalTitle(const std::string &name) const
+{
+    return m_archives.LocalTexts(name).title;
 }
 
 RemoveResult SaveBrowser::Remove(const std::string &name)
@@ -127,7 +136,7 @@ RemoveResult SaveBrowser::Remove(const std::string &name)
     {
         return RemoveResult::OnConsole;
     }
-    if (!m_cloud.TrashFile(Save(name).fileId))
+    if (Has(name) && !m_cloud.TrashFile(Save(name).fileId))
     {
         return RemoveResult::Failed;
     }

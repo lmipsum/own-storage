@@ -148,6 +148,12 @@ bool WriteXmbLists(LocalStorage &storage, const XmbPlace &place, const XmbLists 
     {
         written = written && storage.Write(place.directory + file.name, file.content);
     }
+    // The views of the last lists that these do not have, such as of a game gone from the cloud
+    // or of a sort no longer offered, go with them.
+    for (const std::string &old : StaleXmbFiles(storage.List(place.directory), lists))
+    {
+        storage.Remove(place.directory + old);
+    }
     // The rows of the last lists, such as of a save gone from the cloud, start nothing any more.
     for (const std::string &old : storage.List(place.scriptDirectory))
     {

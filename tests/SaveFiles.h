@@ -27,9 +27,12 @@ bool ReadTar(const std::string &archive, std::vector<TarFile> &files);
 SaveOwner TestOwner(std::uint32_t userId, char psidByte, const std::string &accountId);
 
 /**
- * A PARAM.SFO with a save's texts and an owner, laid out as the console lays it out; a subtitle
- * or a detail that is empty is left out.
+ * A PARAM.SFO with a save's texts, an owner and attributes, laid out as the console lays it out;
+ * a subtitle or a detail that is empty is left out, and so are attributes of 0.
  */
+std::string MakeSfo(const SaveTexts &texts, const SaveOwner &owner, std::uint32_t attribute);
+
+/** A PARAM.SFO with a save's texts and an owner, without attributes. */
 std::string MakeSfo(const SaveTexts &texts, const SaveOwner &owner);
 
 /** A PARAM.SFO with a title and an owner, laid out as the console lays it out. */

@@ -152,43 +152,61 @@ std::string SaveArchives::ArchiveMd5(const LocalSave &save)
     return md5;
 }
 
+bool SaveArchives::Fetch(const std::string &name, const CloudSave &cloudSave,
+                         FetchedArchive &fetched)
+{
+    fetched.path = ArchivePath(name);
+    const bool whole = m_cloud.DownloadFile(cloudSave.fileId, fetched.path) &&
+                       m_storage.Md5(fetched.path) == cloudSave.md5 &&
+                       ListArchive(fetched.path, fetched.files, fetched.signing);
+    if (!whole)
+    {
+        m_storage.Remove(fetched.path);
+        debugPrintf("SaveArchives::Fetch: %s could not be downloaded whole\n", name.c_str());
+    }
+    return whole;
+}
+
 Downloaded SaveArchives::Download(const std::string &name, const CloudSave &cloudSave)
 {
     m_display.SetText(ProgressBar::Current,
                       "Downloading " + GameName(TitleId(name), cloudSave.texts.title));
-    const std::string path = ArchivePath(name);
-    std::vector<ArchivedFile> files;
-    // Only these are held in memory: a resign changes them, and they are small.
-    std::vector<TarFile> signing;
-    const bool whole = m_cloud.DownloadFile(cloudSave.fileId, path) &&
-                       m_storage.Md5(path) == cloudSave.md5 && ListArchive(path, files, signing);
-    if (!whole)
+    FetchedArchive fetched;
+    if (!Fetch(name, cloudSave, fetched))
     {
-        m_storage.Remove(path);
-        debugPrintf("SaveArchives::Download: %s could not be downloaded whole\n", name.c_str());
         return Downloaded::Failed;
     }
-
     const bool resignRefused =
-        m_target != nullptr && ResignSave(signing, *m_target) == ResignResult::Refused;
+        m_target != nullptr && ResignSave(fetched.signing, *m_target) == ResignResult::Refused;
     if (resignRefused)
     {
         debugPrintf("SaveArchives::Download: %s cannot be made this user's\n", name.c_str());
     }
+    if (!WriteOwn(name, cloudSave, fetched))
+    {
+        return Downloaded::Failed;
+    }
+    return resignRefused ? Downloaded::DoneNotResigned : Downloaded::Done;
+}
+
+bool SaveArchives::WriteOwn(const std::string &name, const CloudSave &cloudSave,
+                            FetchedArchive &fetched)
+{
     m_state.Record(name, SaveBase{cloudSave.fileId, cloudSave.md5, std::string(), true});
     const std::string folder = m_savedata + "/" + name;
     m_storage.MakeDirectory(folder);
     const LocalSave before = m_scanner.ScanSave(name);
-    const bool written = WriteSaveFiles(folder, path, files, signing);
-    m_storage.Remove(path);
+    const bool written = WriteSaveFiles(folder, fetched.path, fetched.files, fetched.signing);
+    m_storage.Remove(fetched.path);
     if (!written)
     {
-        return Downloaded::Failed;
+        return false;
     }
     for (const std::string &old : before.files)
     {
-        const bool kept = std::any_of(files.begin(), files.end(), [&old](const ArchivedFile &file)
-                                      { return file.name == old; });
+        const bool kept =
+            std::any_of(fetched.files.begin(), fetched.files.end(),
+                        [&old](const ArchivedFile &file) { return file.name == old; });
         if (!kept)
         {
             m_storage.Remove(folder + "/" + old);
@@ -197,8 +215,130 @@ Downloaded SaveArchives::Download(const std::string &name, const CloudSave &clou
     m_state.Record(name, SaveBase{cloudSave.fileId, cloudSave.md5,
                                   m_scanner.ScanSave(name).fingerprint, false});
     m_registry.Register(folder);
-    debugPrintf("SaveArchives::Download: %s saved\n", name.c_str());
-    return resignRefused ? Downloaded::DoneNotResigned : Downloaded::Done;
+    debugPrintf("SaveArchives::WriteOwn: %s saved\n", name.c_str());
+    return true;
+}
+
+Copied SaveArchives::Copy(const std::string &name, const CloudSave &cloudSave,
+                          const CopyPlace &place)
+{
+    // The plugin refuses such a copy before the app starts; a folder made since is refused here.
+    FileStatus there;
+    if (m_storage.Status(place.savedata + "/" + name, there))
+    {
+        debugPrintf("SaveArchives::Copy: %s is there already\n", name.c_str());
+        return Copied::Exists;
+    }
+    const bool own = place.savedata == m_savedata;
+    // Without the user's ids no save can be made the user's; known before the download, so none is
+    // fetched for nothing.
+    if (!place.removable && TargetOf(place, own) == nullptr)
+    {
+        debugPrintf("SaveArchives::Copy: %s refused, the user's ids are unknown\n", name.c_str());
+        return Copied::NotAllowed;
+    }
+    FetchedArchive fetched;
+    if (!Fetch(name, cloudSave, fetched))
+    {
+        return Copied::Failed;
+    }
+    const Copied taken = TakeCopy(name, fetched, place, own);
+    if (taken != Copied::Done)
+    {
+        m_storage.Remove(fetched.path);
+        debugPrintf("SaveArchives::Copy: %s refused\n", name.c_str());
+        return taken;
+    }
+    if (own)
+    {
+        if (WriteOwn(name, cloudSave, fetched))
+        {
+            return Copied::Done;
+        }
+        // A copy to the user starts from no folder of the name: a half one goes, with its base.
+        RemoveHalfCopy(m_savedata + "/" + name, fetched.files);
+        m_state.Forget(name);
+        return Copied::Failed;
+    }
+    return WriteElsewhere(name, fetched, place);
+}
+
+Copied SaveArchives::TakeCopy(const std::string &name, FetchedArchive &fetched,
+                              const CopyPlace &place, bool own) const
+{
+    const auto sfo = std::find_if(fetched.signing.begin(), fetched.signing.end(),
+                                  [](const TarFile &file) { return file.name == paramSfoName; });
+    if (!own && sfo != fetched.signing.end() && ReadSfoCopyProtected(sfo->content))
+    {
+        return Copied::NotAllowed;
+    }
+    if (!HasRoom(place, place.savedata + "/" + name, fetched.files))
+    {
+        return Copied::NoRoom;
+    }
+    // A USB device keeps saves as they are, as the system copies them there.
+    if (place.removable)
+    {
+        return Copied::Done;
+    }
+    // Refused, the save would stay someone else's, which the game may refuse; only the sync, which
+    // brings the user's saves back, takes it so.
+    return ResignSave(fetched.signing, *TargetOf(place, own)) == ResignResult::Refused
+               ? Copied::NotAllowed
+               : Copied::Done;
+}
+
+const SaveTarget *SaveArchives::TargetOf(const CopyPlace &place, bool own) const
+{
+    return own ? m_target : place.target;
+}
+
+Copied SaveArchives::WriteElsewhere(const std::string &name, FetchedArchive &fetched,
+                                    const CopyPlace &place)
+{
+    const std::string folder = place.savedata + "/" + name;
+    m_storage.MakeDirectory(folder);
+    const bool written = WriteSaveFiles(folder, fetched.path, fetched.files, fetched.signing);
+    m_storage.Remove(fetched.path);
+    if (!written)
+    {
+        // Told before the room the written files took is given back.
+        const bool full = !HasRoom(place, folder, fetched.files);
+        RemoveHalfCopy(folder, fetched.files);
+        return full ? Copied::NoRoom : Copied::Failed;
+    }
+    place.registry->Register(folder);
+    debugPrintf("SaveArchives::WriteElsewhere: %s copied\n", name.c_str());
+    return Copied::Done;
+}
+
+void SaveArchives::RemoveHalfCopy(const std::string &folder, const std::vector<ArchivedFile> &files)
+{
+    for (const ArchivedFile &file : files)
+    {
+        m_storage.Remove(folder + "/" + file.name);
+    }
+    m_storage.RemoveDirectory(folder);
+}
+
+bool SaveArchives::HasRoom(const CopyPlace &place, const std::string &folder,
+                           const std::vector<ArchivedFile> &files) const
+{
+    unsigned long long free = 0;
+    if (!place.removable || !m_storage.FreeBytes(place.savedata, free))
+    {
+        return true;
+    }
+    unsigned long long needed = 0;
+    for (const ArchivedFile &file : files)
+    {
+        // What a write that failed left of a file takes no more room.
+        FileStatus written{0, 0};
+        const unsigned long long there =
+            m_storage.Status(folder + "/" + file.name, written) ? written.size : 0;
+        needed += file.size > there ? file.size - there : 0;
+    }
+    return needed <= free;
 }
 
 bool SaveArchives::WriteSaveFiles(const std::string &folder, const std::string &path,
@@ -227,8 +367,18 @@ bool SaveArchives::WriteSaveFiles(const std::string &folder, const std::string &
 SaveTexts SaveArchives::LocalTexts(const std::string &name) const
 {
     std::string sfo;
-    return m_storage.Read(m_savedata + "/" + name + "/" + paramSfoName, sfo) ? ReadSfoTexts(sfo)
-                                                                             : SaveTexts();
+    return ReadLocalSfo(name, sfo) ? ReadSfoTexts(sfo) : SaveTexts();
+}
+
+bool SaveArchives::LocalCopyProtected(const std::string &name) const
+{
+    std::string sfo;
+    return ReadLocalSfo(name, sfo) && ReadSfoCopyProtected(sfo);
+}
+
+bool SaveArchives::ReadLocalSfo(const std::string &name, std::string &sfo) const
+{
+    return m_storage.Read(m_savedata + "/" + name + "/" + paramSfoName, sfo);
 }
 
 void SaveArchives::QueueUpload(const LocalSave &save, const std::string &folderId,

@@ -37,32 +37,30 @@ enum class SaveStatus
     Different
 };
 
-/** What loading a save from the cloud came to. */
-enum class LoadResult
-{
-    Loaded,
-    /** The console had the cloud's copy already. */
-    AlreadyThere,
-    /** Loaded as it was, as it could not be made the user's; the game may refuse it. */
-    LoadedNotResigned,
-    /** The user kept the console's own copy. */
-    Kept,
-    Failed
-};
-
 /** What deleting a save from the cloud came to. */
 enum class RemoveResult
 {
-    /** Moved to the cloud's trash. */
+    /** Moved to the cloud's trash, or gone from the cloud already. */
     Removed,
     /** The console has it, so the next sync would only upload it again. */
     OnConsole,
     Failed
 };
 
+/** What copying one of the user's saves to the cloud came to. */
+enum class Uploaded
+{
+    Done,
+    /** The save's game forbids copying it, or it is the app's own. */
+    NotAllowed,
+    /** The console has no such save, its archive could not be written, or the cloud refused it. */
+    Failed
+};
+
 /**
- * The user's saves in the cloud, game by game, for loading or deleting one at a time. A loaded save
- * gets its base, as one the sync downloaded would. For the app thread only.
+ * The user's saves in the cloud, game by game, for copying or deleting them one at a time, and the
+ * user's own saves for copying them there. A save copied either way gets its base, as one the sync
+ * moved would. For the app thread only.
  */
 class SaveBrowser
 {
@@ -71,16 +69,16 @@ class SaveBrowser
      * @param cloud where the backup is kept
      * @param state the base of every save
      * @param storage the console's hard disk
-     * @param registry where each save folder loaded whole is registered
-     * @param display what the user sees of a download, and asks before a save is replaced
+     * @param registry where each save folder copied whole to the user is registered
      * @param rootFolderId the cloud id of the Own Storage folder
      * @param savedata the user's savedata directory
      * @param ownSave a save folder of the app itself, which is never backed up
      * @param workDirectory where archives are kept while they move
-     * @param target whom a save downloaded is made to belong to; null to leave saves as they are
+     * @param target whom a save copied to the user is made to belong to; null when the user's ids
+     *        cannot be read, which refuses such a copy
      */
     SaveBrowser(CloudStorage &cloud, SyncState &state, LocalStorage &storage,
-                SaveRegistry &registry, SyncDisplay &display, const std::string &rootFolderId,
+                SaveRegistry &registry, const std::string &rootFolderId,
                 const std::string &savedata, const std::string &ownSave,
                 const std::string &workDirectory, const SaveTarget *target);
     SaveBrowser(const SaveBrowser &) = delete;
@@ -103,21 +101,29 @@ class SaveBrowser
      */
     SaveStatus Status(const std::string &name);
     /**
-     * Downloads a save from Games(); when the console has it with other content, only once the
-     * user says the cloud's copy is to replace it.
-     */
-    LoadResult Load(const std::string &name);
-    /**
-     * Moves a save from Games() to the cloud's trash, only when the console does not have it; its
-     * base goes with it. The user has confirmed it on the XMB already, so it asks nothing.
+     * Moves a save to the cloud's trash, only when the console does not have it; its base goes with
+     * it. A save the cloud no longer has, as the XMB may still list one, is removed already. The
+     * user has confirmed it on the XMB already, so it asks nothing.
      */
     RemoveResult Remove(const std::string &name);
+    /** Copies a save from Games() into a place, as SaveArchives::Copy() does; it asks nothing. */
+    Copied Copy(const std::string &name, const CopyPlace &place);
+    /**
+     * Copies one of the user's saves to the cloud, as the sync uploads one: it replaces the cloud's
+     * archive of the name, and gets its base, so that the next sync finds the two the same. Not
+     * one whose game forbids copying it, nor the app's own. It asks nothing; Has() and Save() still
+     * tell the listing of before until Refresh().
+     */
+    Uploaded Upload(const std::string &name);
+    /** The title of the user's save's game, as its PARAM.SFO has it; empty when not known. */
+    std::string LocalTitle(const std::string &name) const;
 
   private:
     SyncState &m_state;
-    SyncDisplay &m_display;
     CloudStorage &m_cloud;
     const SaveScanner m_scanner;
+    /** The archives' progress, which nothing shows: a copy shows its own bar for each save. */
+    NoSyncDisplay m_noDisplay;
     SaveArchives m_archives;
     const std::string m_rootFolderId;
     const std::string m_ownSave;

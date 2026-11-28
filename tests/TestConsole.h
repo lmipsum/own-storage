@@ -26,8 +26,13 @@ class TestConsole : public LocalStorage
     std::string Content(const std::string &path) const;
     /** Makes a directory with every missing one on the way. */
     void MakeDirectories(const std::string &path);
-    /** Deletes an empty directory. */
-    void RemoveDirectory(const std::string &path);
+    /** Sets the room the disks have left, which FreeBytes() then tells of every directory. */
+    void SetFreeBytes(unsigned long long bytes);
+    /**
+     * Makes every write under a directory fail after a number of them, as a disk that fails
+     * halfway; an empty directory makes writes work again.
+     */
+    void FailWritesIn(const std::string &directory, int writesBefore);
     /** Whether a file or directory is there. */
     bool Exists(const std::string &path) const;
     /** A directory on the PC for files outside the console, such as the sync state. */
@@ -45,9 +50,19 @@ class TestConsole : public LocalStorage
     bool Append(const std::string &path, const std::string &content) override;
     void Remove(const std::string &path) override;
     void MakeDirectory(const std::string &path) override;
+    void RemoveDirectory(const std::string &path) override;
+    /** False until SetFreeBytes() is called, as for a disk that cannot tell. */
+    bool FreeBytes(const std::string &directory, unsigned long long &bytes) const override;
 
   private:
     std::string m_root;
     std::string m_scratch;
     mutable std::vector<std::string> m_listed;
+    bool m_freeKnown = false;
+    unsigned long long m_freeBytes = 0;
+    std::string m_failingDirectory;
+    int m_writesBeforeFailure = 0;
+
+    /** Whether a write to a path is one FailWritesIn() makes fail, counting it. */
+    bool WriteFails(const std::string &path);
 };

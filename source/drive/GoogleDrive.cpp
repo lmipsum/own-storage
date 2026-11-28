@@ -5,6 +5,7 @@
 #include "auth/GoogleDeviceAuth.h"
 #include "app/DebugLog.h"
 #include "app/Files.h"
+#include "drive/TrashAnswer.h"
 
 #include <cstddef>
 #include <memory>
@@ -17,7 +18,9 @@ namespace
 const char kFilesUrl[] = "https://www.googleapis.com/drive/v2/files";
 // The storage Google counts against the account: all its services' use, and the limit.
 const char kAboutUrl[] = "https://www.googleapis.com/drive/v2/about";
-const char kStorageFields[] = "quotaBytesUsedAggregate,quotaBytesTotal";
+// The storage's use, and who the account is.
+const char kAccountFields[] =
+    "quotaBytesUsedAggregate,quotaBytesTotal,user(displayName,emailAddress)";
 const char kUploadUrl[] = "https://www.googleapis.com/upload/drive/v2/files";
 const char kFoundItemFields[] =
     "items(fileSize,id,md5Checksum,mimeType,modifiedDate,parents/id,title)";
@@ -476,12 +479,12 @@ bool GoogleDrive::TrashFile(const std::string &fileId)
         m_auth, HttpClient::Headers(1, "Expect:"),
         [&](const HttpClient::Headers &withToken, std::string &body)
         { return m_http.Post(url, std::string(), withToken, body); }, reply);
-    if (!HttpClient::Succeeded(status))
+    if (!TrashLeftFileOut(status))
     {
         NoteFailure("TrashFile: Could not trash file", status, reply);
         return false;
     }
-    debugPrintf("TrashFile: trashed %s\n", fileId.c_str());
+    debugPrintf("TrashFile: %s out of the cloud (%ld)\n", fileId.c_str(), status);
     return true;
 }
 
@@ -572,18 +575,17 @@ void GoogleDrive::NoteFailure(const char *what, long status, const std::string &
     }
 }
 
-bool GoogleDrive::StorageUse(unsigned long long &used, unsigned long long &total)
+bool GoogleDrive::Account(DriveAccount &account)
 {
-    used = 0;
-    total = 0;
-    const std::string url = std::string(kAboutUrl) + "?fields=" + m_http.Escape(kStorageFields);
+    account = DriveAccount{0, 0, std::string(), std::string()};
+    const std::string url = std::string(kAboutUrl) + "?fields=" + m_http.Escape(kAccountFields);
     std::string reply;
     const long status = SendAuthorized(
         m_auth, HttpClient::Headers(), [&](const HttpClient::Headers &withToken, std::string &body)
         { return m_http.Get(url, withToken, body); }, reply);
     if (!HttpClient::Succeeded(status))
     {
-        NoteFailure("StorageUse: Could not ask", status, reply);
+        NoteFailure("Account: Could not ask", status, reply);
         return false;
     }
     // Drive gives the counts as text, as JSON numbers lose large ones.
@@ -591,11 +593,14 @@ bool GoogleDrive::StorageUse(unsigned long long &used, unsigned long long &total
     const std::string usedText = about["quotaBytesUsedAggregate"].Str();
     if (usedText.empty())
     {
-        debugPrintf("StorageUse: The reply has no use\n");
+        debugPrintf("Account: The reply has no use\n");
         return false;
     }
-    used = CountOf(usedText);
-    total = CountOf(about["quotaBytesTotal"].Str());
+    account.used = CountOf(usedText);
+    account.total = CountOf(about["quotaBytesTotal"].Str());
+    // Never logged: the address is the user's own.
+    account.displayName = about["user"]["displayName"].Str();
+    account.emailAddress = about["user"]["emailAddress"].Str();
     return true;
 }
 

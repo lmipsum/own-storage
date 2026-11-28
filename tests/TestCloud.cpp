@@ -22,8 +22,8 @@ std::string Now()
 } // namespace
 
 TestCloud::TestCloud()
-    : m_failSearches(false), m_damageDownloads(false), m_createsUntilLostAnswer(-1), m_creates(0),
-      m_updates(0), m_nextId(1)
+    : m_failSearches(false), m_damageDownloads(false), m_trashesUntilFailure(-1),
+      m_createsUntilLostAnswer(-1), m_creates(0), m_updates(0), m_downloads(0), m_nextId(1)
 {
 }
 
@@ -35,6 +35,11 @@ void TestCloud::FailSearches(bool fail)
 void TestCloud::DamageDownloads(bool damage)
 {
     m_damageDownloads = damage;
+}
+
+void TestCloud::FailTrashesAfter(int trashesBefore)
+{
+    m_trashesUntilFailure = trashesBefore;
 }
 
 void TestCloud::LoseAnswerOfCreate(int createsBefore)
@@ -50,6 +55,11 @@ int TestCloud::Creates() const
 int TestCloud::Updates() const
 {
     return m_updates;
+}
+
+int TestCloud::Downloads() const
+{
+    return m_downloads;
 }
 
 std::string TestCloud::Description(const std::string &id) const
@@ -220,10 +230,19 @@ Json TestCloud::UploadFile(const std::string &path, const FileToStore &file,
 
 bool TestCloud::TrashFile(const std::string &fileId)
 {
+    if (m_trashesUntilFailure == 0)
+    {
+        return false;
+    }
+    if (m_trashesUntilFailure > 0)
+    {
+        --m_trashesUntilFailure;
+    }
     m_descriptions.erase(fileId);
     m_cloudOnly.erase(fileId);
     m_modified.erase(fileId);
-    return m_items.erase(fileId) == 1;
+    m_items.erase(fileId);
+    return true;
 }
 
 bool TestCloud::DownloadFile(const std::string &fileId, const std::string &localPath)
@@ -232,6 +251,7 @@ bool TestCloud::DownloadFile(const std::string &fileId, const std::string &local
     {
         return false;
     }
+    ++m_downloads;
     std::ofstream(localPath.c_str(), std::ios::binary)
         << m_items[fileId].content << (m_damageDownloads ? "x" : "");
     return true;

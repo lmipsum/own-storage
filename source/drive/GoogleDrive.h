@@ -23,6 +23,19 @@ struct TransferDisplay
     std::function<void()> end;
 };
 
+/** The signed-in Google account, as Drive's about tells it. */
+struct DriveAccount
+{
+    /** How full the storage is: Drive, Gmail and Photos together, as Google counts them. */
+    unsigned long long used;
+    /** The storage's size; 0 when it has no limit. */
+    unsigned long long total;
+    /** The account's name; empty when Drive does not tell it. */
+    std::string displayName;
+    /** The account's address, which no log or file may hold whole; empty when not told. */
+    std::string emailAddress;
+};
+
 /**
  * Google Drive v2 for the signed-in user. Queued requests go out many at once on an
  * AuthorizedQueue; a queued file too big for one request is uploaded the resumable way once the
@@ -64,12 +77,11 @@ class GoogleDrive : public CloudStorage
     Failure LastFailure() const override;
 
     /**
-     * How full the Google storage is: Drive, Gmail and Photos together, as Google counts them.
-     * @param used receives the bytes in use
-     * @param total receives the storage's size; 0 when it has no limit
+     * How full the Google storage is, and whose it is.
+     * @param account receives it
      * @return false when Drive cannot be asked
      */
-    bool StorageUse(unsigned long long &used, unsigned long long &total);
+    bool Account(DriveAccount &account);
 
   private:
     GoogleDrive(const GoogleDrive &) = delete;

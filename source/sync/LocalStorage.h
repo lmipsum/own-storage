@@ -100,4 +100,13 @@ class LocalStorage
     virtual void Remove(const std::string &path) = 0;
     /** Creates a directory; one that exists already stays as it is. */
     virtual void MakeDirectory(const std::string &path) = 0;
+    /** Deletes an empty directory; one that is not there, or not empty, stays as it is. */
+    virtual void RemoveDirectory(const std::string &path) = 0;
+    /**
+     * The room left on the disk a directory is on.
+     * @param directory the directory
+     * @param bytes receives the free bytes
+     * @return false when the disk cannot tell
+     */
+    virtual bool FreeBytes(const std::string &directory, unsigned long long &bytes) const = 0;
 };
