@@ -110,7 +110,8 @@ class CloudStorage
     /**
      * Moves a stored file to the trash, where the user can still restore it for a while.
      * @param fileId the stored file
-     * @return false when the request failed
+     * @return false when the request failed; a file the cloud no longer has is out of it already,
+     *         as the trash would leave it
      */
     virtual bool TrashFile(const std::string &fileId) = 0;
 

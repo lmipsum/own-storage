@@ -66,3 +66,11 @@ bool ReadSfoOwner(const std::string &sfo, SaveOwner &owner);
  * @return false when the file is not a PARAM.SFO of a save, or the owner is not complete
  */
 bool WriteSfoOwner(std::string &sfo, const SaveOwner &owner);
+
+/**
+ * Whether a save's game forbids copying it, as the Saved Data Utility reads it: such a save is
+ * refused with "Copying of this saved data is not allowed."
+ * @param sfo the whole file
+ * @return false too when the file is not a PARAM.SFO or has no attributes
+ */
+bool ReadSfoCopyProtected(const std::string &sfo);

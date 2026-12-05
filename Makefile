@@ -36,7 +36,7 @@ TARGET		:=	own-storage
 BUILD		:=	build
 SOURCES		:=	source source/app source/auth source/drive source/json source/net source/sync source/ui
 DATA		:=	data
-INCLUDES	:=	source
+INCLUDES	:=	source shared
 
 SFOXML		:=	$(CURDIR)/sfo.xml
 PKGFILES	:=	$(CURDIR)/package

@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+root = true
+
+# Every text file ends in a newline.
+[*]
+insert_final_newline = true

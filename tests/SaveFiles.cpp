@@ -149,8 +149,13 @@ bool ReadTar(const std::string &archive, std::vector<TarFile> &files)
     return false;
 }
 
-std::string MakeSfo(const SaveTexts &texts, const SaveOwner &owner)
+std::string MakeSfo(const SaveTexts &texts, const SaveOwner &owner, std::uint32_t attribute)
 {
+    std::string attributes;
+    if (attribute != 0)
+    {
+        PutLittleEndian(attributes, attribute, 4);
+    }
     std::string params(0x400, '\0');
     std::string userId;
     PutLittleEndian(userId, owner.userId, 4);
@@ -165,6 +170,7 @@ std::string MakeSfo(const SaveTexts &texts, const SaveOwner &owner)
         std::string value;
     } all[] = {
         {"ACCOUNT_ID", 0x0004, owner.accountId},
+        {"ATTRIBUTE", 0x0404, attributes},
         {"DETAIL", 0x0204, texts.detail.empty() ? std::string() : texts.detail + '\0'},
         {"PARAMS", 0x0004, params},
         {"SUB_TITLE", 0x0204, texts.subtitle.empty() ? std::string() : texts.subtitle + '\0'},
@@ -193,6 +199,11 @@ std::string MakeSfo(const SaveTexts &texts, const SaveOwner &owner)
     PutLittleEndian(sfo, keyTable + keys.size(), 4);
     PutLittleEndian(sfo, count, 4);
     return sfo + entries + keys + data;
+}
+
+std::string MakeSfo(const SaveTexts &texts, const SaveOwner &owner)
+{
+    return MakeSfo(texts, owner, 0);
 }
 
 std::string MakeSfo(const std::string &title, const SaveOwner &owner)

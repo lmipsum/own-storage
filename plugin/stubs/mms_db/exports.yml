@@ -1,0 +1,14 @@
+# The VSH's mms_db library, the system's database of the media and saves the XMB lists, which
+# ps3_savedata_plugin queries for its Select All (save_query.h); the NIDs are the system's, their
+# names as webMAN-MOD's vsh/mms_db.h lists them (GPL-3.0).
+library: mms_db
+module: mms_db
+archive_name: mms_db
+version: 1
+exports:
+  - name: xCB_GetInterface
+    nid: '0x8ec9a2a7'
+    signature: 'const void *const *xCB_GetInterface(const void *core);'
+  - name: xCB_ReleaseInterface
+    nid: '0xe4912499'
+    signature: 'int xCB_ReleaseInterface(void);'
